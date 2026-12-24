@@ -43,7 +43,7 @@ class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             FilterChain filterChain
     ) throws ServletException, IOException {
-        String path = request.getRequestURI();
+        String path = RequestPaths.effectivePath(request);
         String safePath = SecurityUtils.sanitizeForLog(path);
 
         if (!requiresAuthentication(path)) {
@@ -63,24 +63,39 @@ class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
         }
 
         byte[] providedHash = computeSha256(token.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        byte[] configuredHash = appProperties.getApiKey().getKeyHash();
+        boolean readOnlyKey = MessageDigest.isEqual(appProperties.getApiKey().getReadOnlyKeyHash(), providedHash);
 
-        if (!MessageDigest.isEqual(configuredHash, providedHash)) {
+        if (!readOnlyKey && !MessageDigest.isEqual(appProperties.getApiKey().getKeyHash(), providedHash)) {
             log.warn("API key authentication failed for path {}: invalid token", safePath);
             sendErrorResponse(response, HttpStatus.UNAUTHORIZED, "API_KEY_AUTH_FAILED", "Invalid authentication credentials");
             return;
         }
 
-        if (appProperties.getApiKey().isReadOnly() && MUTATION_METHODS.contains(request.getMethod())) {
+        HttpServletRequest authenticatedRequest = request;
+        if (readOnlyKey && RequestPaths.isMcp(path) && "POST".equals(request.getMethod())) {
+            CachedBodyHttpServletRequest cachedRequest = CachedBodyHttpServletRequest.of(request);
+            if (!McpReadOnlyPolicy.allows(cachedRequest.getBody(), objectMapper)) {
+                log.warn("API key read-only violation: MCP call rejected");
+                sendErrorResponse(response, HttpStatus.FORBIDDEN, "API_KEY_READ_ONLY", "This API key has read-only access");
+                return;
+            }
+            authenticatedRequest = cachedRequest;
+        } else if (isReadOnlyViolation(readOnlyKey, path, request.getMethod())) {
             log.warn("API key read-only violation for path {} method {}", safePath, request.getMethod());
             sendErrorResponse(response, HttpStatus.FORBIDDEN, "API_KEY_READ_ONLY", "This API key has read-only access");
             return;
         }
 
         String deviceId = appProperties.getApiKey().getDeviceId();
-        request.setAttribute("deviceId", deviceId);
+        authenticatedRequest.setAttribute("deviceId", deviceId);
         log.debug("API key authentication successful, device: {}", SecurityUtils.maskDeviceId(deviceId));
-        filterChain.doFilter(request, response);
+        filterChain.doFilter(authenticatedRequest, response);
+    }
+
+    /** DELETE on the MCP endpoint only closes the caller's own session, so a read-only key may send it. */
+    private boolean isReadOnlyViolation(boolean readOnlyKey, String path, String method) {
+        boolean mutation = MUTATION_METHODS.contains(method);
+        return mutation && (appProperties.getApiKey().isReadOnly() || readOnlyKey && !RequestPaths.isMcp(path));
     }
 
     /** Bearer header first, then ?token= query param (for MCP clients that can't set headers). */

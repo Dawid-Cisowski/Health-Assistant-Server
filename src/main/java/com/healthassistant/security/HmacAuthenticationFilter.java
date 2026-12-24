@@ -4,6 +4,7 @@ import com.healthassistant.config.api.dto.ErrorResponse;
 import com.healthassistant.security.api.DeviceSecretProvider;
 import com.healthassistant.security.api.NonceCache;
 import com.healthassistant.config.AppProperties;
+import com.healthassistant.config.SecurityUtils;
 import com.healthassistant.healthevents.api.model.DeviceId;
 import tools.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
@@ -41,7 +42,7 @@ class HmacAuthenticationFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             FilterChain filterChain
     ) throws ServletException, IOException {
-        String path = request.getRequestURI();
+        String path = RequestPaths.effectivePath(request);
 
         if (!requiresAuthentication(path)) {
             filterChain.doFilter(request, response);
@@ -66,7 +67,7 @@ class HmacAuthenticationFilter extends OncePerRequestFilter {
             wrappedRequest.setAttribute("deviceId", deviceId.value());
             filterChain.doFilter(wrappedRequest, response);
         } catch (HmacAuthenticationException e) {
-            log.warn("HMAC authentication failed for path {}: {}", path, e.getMessage());
+            log.warn("HMAC authentication failed for path {}: {}", SecurityUtils.sanitizeForLog(path), e.getMessage());
             sendErrorResponse(response, e.getMessage());
         }
     }

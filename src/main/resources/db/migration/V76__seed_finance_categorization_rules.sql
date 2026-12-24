@@ -1,0 +1,20 @@
+-- Lower priority number wins
+INSERT INTO finance_categorization_rules (pattern, category, priority) VALUES
+    ('GOOGLE CLOUD', 'BUSINESS', 50),
+    ('LIDL', 'FOOD_AND_DRINKS', 100),
+    ('BIEDRONKA', 'FOOD_AND_DRINKS', 100),
+    ('ŻABKA', 'FOOD_AND_DRINKS', 100),
+    ('AUCHAN', 'FOOD_AND_DRINKS', 100),
+    ('CARREFOUR', 'FOOD_AND_DRINKS', 100),
+    ('ORLEN', 'TRANSPORT', 100),
+    ('MOL', 'TRANSPORT', 100),
+    ('BP', 'TRANSPORT', 100),
+    ('SHELL', 'TRANSPORT', 100),
+    ('ALLEGRO', 'SHOPPING', 100),
+    ('NETFLIX', 'SUBSCRIPTIONS', 100),
+    ('AUDIOTEKA', 'SUBSCRIPTIONS', 100),
+    ('PATRONITE', 'SUBSCRIPTIONS', 100),
+    ('MICROSOFT', 'SUBSCRIPTIONS', 100),
+    ('GOOGLE PLAY', 'SUBSCRIPTIONS', 100),
+    ('APTEKA', 'HEALTH', 100),
+    ('GENERALI', 'UTILITIES', 100);

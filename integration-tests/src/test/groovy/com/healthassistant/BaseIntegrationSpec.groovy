@@ -56,6 +56,7 @@ abstract class BaseIntegrationSpec extends Specification {
 
     // API key for Bearer token authentication tests
     static final String TEST_API_KEY = "test-api-key-for-integration-testing!!"
+    static final String TEST_READ_ONLY_API_KEY = "test-read-only-key-for-integration-testing"
 
     // Generate unique device ID per test class for parallel isolation
     String getTestDeviceId() {
@@ -224,6 +225,7 @@ abstract class BaseIntegrationSpec extends Specification {
         System.setProperty("app.api-key.enabled", "true")
         System.setProperty("app.api-key.key", "test-api-key-for-integration-testing!!")
         System.setProperty("app.api-key.device-id", "test-api-key")
+        System.setProperty("app.api-key.read-only-key", TEST_READ_ONLY_API_KEY)
 
         // Enable Spring AI MCP server for integration tests
         System.setProperty("spring.ai.mcp.server.enabled", "true")

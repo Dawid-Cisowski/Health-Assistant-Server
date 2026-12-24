@@ -31,7 +31,7 @@ class ModularityTests {
                 "meals", "mealimport", "mealcatalog", "googlefit", "assistant", "security", "config",
                 "weight", "weightimport", "heartrate", "guardrails",
                 "bodymeasurements", "notifications", "reports",
-                "medicalexams", "medicalexamimport", "audit"
+                "medicalexams", "medicalexamimport", "audit", "finance"
         );
 
         var actualModules = modules.stream()
@@ -79,6 +79,17 @@ class ModularityTests {
         assertThat(dependencies)
                 .as("healthevents should not depend on projection modules")
                 .doesNotContainAnyElementsOf(projectionModules);
+    }
+
+    @Test
+    void financeShouldBeIsolatedFromAllOtherModules() {
+        var finance = modules.getModuleByName("finance").orElseThrow();
+
+        assertThat(finance.getDirectDependencies(modules).uniqueModules()).isEmpty();
+        assertThat(modules.stream()
+                .filter(module -> !module.equals(finance))
+                .filter(module -> module.getDirectDependencies(modules).containsModuleNamed("finance")))
+                .isEmpty();
     }
 
     @Test

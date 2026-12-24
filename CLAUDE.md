@@ -97,7 +97,7 @@ module/
   ModuleController.java
 ```
 
-**Modules**: appevents, healthevents, dailysummary, steps, workout, workoutimport, sleep, sleepimport, calories, activity, meals, mealimport, mealcatalog, weight, weightimport, heartrate, bodymeasurements, googlefit, assistant, guardrails, notifications, reports, security, config, **medicalexams**, **medicalexamimport**
+**Modules**: appevents, healthevents, dailysummary, steps, workout, workoutimport, sleep, sleepimport, calories, activity, meals, mealimport, mealcatalog, weight, weightimport, heartrate, bodymeasurements, googlefit, assistant, guardrails, notifications, reports, security, config, **medicalexams**, **medicalexamimport**, **finance**
 
 **Key Rules**:
 - Only `api/` subpackage classes are public
@@ -137,6 +137,14 @@ Drafts expire after 24 hours. `DraftCleanupScheduler` purges expired drafts.
 File storage: `GcsStorageService` (when `app.medicalexams.gcs.enabled=true`) or `LocalFileStorageService` (default/test).
 
 **Download URLs**: `GET /v1/medical-exams/{examId}/attachments/{attachmentId}/download` generates a fresh signed URL on demand (GCS: 3600s; LOCAL: `url=null`).
+
+### Finance (MCP only)
+
+`finance` is a closed module (`allowedDependencies = {}`): it has no `api/` package, controller or events and must not depend on other modules.
+- Tools live in `FinanceTools`; services throw `FinanceValidationException`, whose message is returned to the agent
+- Tools that modify data must not be named `financeGet*` / `financeList*`: the read-only API key allows those prefixes (`McpReadOnlyPolicy`)
+- Never log amounts, descriptions or exception messages
+- Insert transactions only through `TransactionWriter` (deduplication with `ON CONFLICT`)
 
 ### AI Health Assistant (Spring AI + Gemini)
 
