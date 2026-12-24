@@ -62,6 +62,7 @@ Backend server for managing health data with Health Connect integration, AI assi
 
 ### Personal Finance (MCP)
 - **Accounts and net worth**: monthly balances of bank, savings, IKE and brokerage accounts, change month over month and year to date
+- **Portfolio composition**: monthly positions from XTB and IKE exports, allocation by ticker, category and account
 - **Bank import**: up to 500 transactions per call, deduplicated by `idempotencyKey`
 - **Monthly review in one call**: expenses by category, income, cash, top expenses, net worth
 - **Recurring payments** and rule-based categorization
@@ -239,7 +240,7 @@ A separate bounded context in the same application: own tables (`finance_*`), no
 either direction, no REST endpoints. It runs in the existing Cloud Run service and database, so it adds no infrastructure.
 The AI agent is the interface: all tools are served from `/mcp` next to the health tools.
 
-### MCP Tools
+### MCP Tools (19)
 
 | Tool | Purpose |
 |------|---------|
@@ -250,6 +251,9 @@ The AI agent is the interface: all tools are served from `/mcp` next to the heal
 | `financeRecordMonthlySnapshot` | Balances of all accounts for a month in one call; repeating it corrects them |
 | `financeGetNetWorth` | Net worth now, per account, change month over month and year to date |
 | `financeGetNetWorthHistory` | Net worth month by month, for a chart |
+| `financeRecordPositions` | All open positions of an IKE or brokerage account for a month; repeating it replaces the whole set |
+| `financeGetPositions` | Positions per account, largest first, with shares, profit and uninvested cash |
+| `financeGetPortfolioAllocation` | All investment accounts together: by ticker, category and account |
 | `financeGetMonthlySummary` | Complete monthly review: expenses, income, top 10, cash, median daily expenses, balances |
 | `financeGetCategoryTrends` | Monthly totals per category, for a chart |
 | `financeListCategorizationRules`, `financeAddCategorizationRule`, `financeDeleteCategorizationRule` | Categorization rules |
@@ -274,6 +278,7 @@ The AI agent is the interface: all tools are served from `/mcp` next to the heal
 - **Expense categories**: `FOOD_AND_DRINKS`, `TRANSPORT`, `SHOPPING`, `ENTERTAINMENT`, `SUBSCRIPTIONS`, `HEALTH`, `HOUSING`, `UTILITIES`, `EDUCATION`, `TRAVEL`, `BUSINESS`, `OTHER`
 - **Income categories**: `BUSINESS_INCOME`, `SALARY`, `INTEREST`, `REFUND`, `OTHER_INCOME`
 - **Sources**: `MBANK_PDF`, `MBANK_CSV`, `MANUAL`, `CASH`
+- **Position categories**: `STOCK`, `ETF`, `ETC`, `CFD`, `OTHER`
 - **Account types**: `BUSINESS`, `PERSONAL_SPENDING`, `PERSONAL_SAVINGS`, `IKE`, `BROKERAGE`, `CASH`, `OTHER`
 
 ### Rules Worth Knowing
@@ -282,6 +287,8 @@ The AI agent is the interface: all tools are served from `/mcp` next to the heal
 - **Cash balance** is the last recorded balance of `CASH` accounts plus later withdrawals minus cash expenses; `balanceEstimated` marks a derived value.
 - **Net worth**: an account without a balance for a month keeps its last known one and is listed in `notes`. A deactivated account stops counting after its last balance.
 - **Investment result** of IKE and brokerage accounts is the change of balance minus `contributions`; it needs both months recorded.
+- **Positions** are a detail layer and never change net worth. One entry per ticker: partial rows of an XTB export must be added up first. `valuePln` and `netProfitPln` are in PLN, unit prices in the instrument's currency.
+- **Cash on an investment account** is its recorded balance minus the positions of the same month; shares are calculated without cash.
 - **Categorization rules** ignore letter case and diacritics (`ŻABKA` matches `ZABKA`). The lowest priority number wins. Patterns of up to 3 characters (`BP`, `MOL`) match whole words only.
 - **Recurring payments** are judged against the last imported bank transaction, not today's date. Only monthly payments are detected, from at least 3 occurrences.
 - **Currency** is PLN only; days and months follow `Europe/Warsaw`.
@@ -316,7 +323,9 @@ other calls get `403 API_KEY_READ_ONLY`.
 
 ## Database Schema
 
-Flyway migrations are in `src/main/resources/db/migration`.
+### 75 Flyway Migrations (V1-V77, without V40 and V41)
+
+Located in `src/main/resources/db/migration`.
 
 **Core Tables**:
 - `health_events` - Event log (JSONB payload, GIN index, version)
@@ -345,6 +354,7 @@ Flyway migrations are in `src/main/resources/db/migration`.
 - `finance_accounts` - Accounts and assets
 - `finance_transactions` - Expenses, income and transfers (unique `idempotency_key`)
 - `finance_balance_snapshots` - Monthly balances (unique per account and month)
+- `finance_positions` - Investment positions (unique per account, month and ticker)
 - `finance_categorization_rules` - Description fragment → category
 
 ## Configuration
@@ -421,7 +431,7 @@ open integration-tests/build/reports/tests/test/index.html
 - **Import**: WorkoutImport, MealImport, SleepImport, MealImportDraft, MealImportEdgeCases
 - **AI Evaluation**: Hallucination, ToolErrorHandling, ConversationAccuracy, ContentFiltering, PromptInjection, StreamErrorRecovery, ConcurrentRequests, MultiToolQuery, MutationTools, DailySummaryEvaluation
 - **AI Import**: WorkoutImportAI, SleepImportAI, MealImportAI, WeightImportAI
-- **Finance**: Accounts, Transactions, NetWorth, Summary, Categorization, RecurringPayments, Access (over the MCP protocol)
+- **Finance**: Accounts, Transactions, NetWorth, Positions, Summary, Categorization, RecurringPayments, Access (over the MCP protocol)
 - **Security**: HmacAuthentication, EventSecurity, GlobalExceptionHandler, RateLimiting, Guardrails
 - **Concurrency**: OptimisticLocking
 - **AI Features**: AiDailySummary, AiDailySummaryCache

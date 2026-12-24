@@ -16,6 +16,7 @@ final class FinanceInput {
 
     private static final BigDecimal MAX_AMOUNT = new BigDecimal("999999999.99");
     private static final int MONEY_SCALE = 2;
+    private static final int QUANTITY_SCALE = 8;
     private static final int MAX_NUMBER_LENGTH = 30;
     private static final LocalDate MIN_DATE = LocalDate.of(2000, 1, 1);
     private static final Pattern MONTH_FORMAT = Pattern.compile("\\d{4}-\\d{2}");
@@ -118,6 +119,25 @@ final class FinanceInput {
 
     /** Accepts a JSON number or a numeric string: one malformed amount must not reject a whole import batch. */
     static BigDecimal money(String field, Object value) {
+        var amount = number(field, value);
+        if (amount.signum() != 0 && amount.stripTrailingZeros().scale() > MONEY_SCALE) {
+            throw new FinanceValidationException(field + " can have at most 2 decimal places");
+        }
+        return amount.setScale(MONEY_SCALE, RoundingMode.HALF_UP);
+    }
+
+    /** Units or unit prices, rounded to 8 decimals: averaged prices rarely have a finite expansion. */
+    static BigDecimal positiveQuantity(String field, Object value) {
+        var quantity = number(field, value);
+        // the scale check also keeps "1e-999999999" from being expanded into a billion digits
+        if (quantity.signum() <= 0 || quantity.scale() > MAX_NUMBER_LENGTH
+                || quantity.setScale(QUANTITY_SCALE, RoundingMode.HALF_UP).signum() == 0) {
+            throw new FinanceValidationException(field + " must be positive");
+        }
+        return quantity.setScale(QUANTITY_SCALE, RoundingMode.HALF_UP);
+    }
+
+    private static BigDecimal number(String field, Object value) {
         var text = value == null ? "" : value.toString().strip();
         if (text.isEmpty()) {
             throw new FinanceValidationException(field + " is required");
@@ -126,14 +146,11 @@ final class FinanceInput {
             throw new FinanceValidationException(field + " is not a valid number");
         }
         try {
-            var amount = new BigDecimal(text);
-            if (amount.abs().compareTo(MAX_AMOUNT) > 0) {
+            var number = new BigDecimal(text);
+            if (number.abs().compareTo(MAX_AMOUNT) > 0) {
                 throw new FinanceValidationException(field + " is too large (max " + MAX_AMOUNT.toPlainString() + ")");
             }
-            if (amount.signum() != 0 && amount.stripTrailingZeros().scale() > MONEY_SCALE) {
-                throw new FinanceValidationException(field + " can have at most 2 decimal places");
-            }
-            return amount.setScale(MONEY_SCALE, RoundingMode.HALF_UP);
+            return number;
         } catch (NumberFormatException e) {
             throw new FinanceValidationException(
                     invalidMessage(field, text, "expected a number, e.g. 35.94"), e);

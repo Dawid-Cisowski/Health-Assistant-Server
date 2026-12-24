@@ -49,7 +49,8 @@ class FinanceAccessSpec extends BaseFinanceSpec {
 
         expect:
         jsonRpc(mcpPost(TEST_READ_ONLY_API_KEY, session, [jsonrpc: "2.0", id: 1, method: "tools/list"])).result.tools
-        [["financeListAccounts", [:]], ["financeGetTransactions", [:]], ["getUserMemories", [:]]].every { name, arguments ->
+        [["financeListAccounts", [:]], ["financeGetTransactions", [:]], ["financeGetPositions", [:]],
+         ["financeGetPortfolioAllocation", [:]], ["getUserMemories", [:]]].every { name, arguments ->
             def response = mcpPost(TEST_READ_ONLY_API_KEY, session, toolCall(name, arguments))
             jsonRpc(response).result != null
         }
@@ -72,6 +73,7 @@ class FinanceAccessSpec extends BaseFinanceSpec {
         "financeRegisterAccount"    | "/mcp"
         "financeRegisterAccount"    | "/sse"
         "financeImportTransactions" | "/mcp"
+        "financeRecordPositions"    | "/mcp"
         "recordMeal"                | "/mcp"
         "saveUserMemory"            | "/mcp"
     }
