@@ -44,7 +44,8 @@ class ArchitectureRulesTest {
                             "com.healthassistant.mealcatalog..",
                             "com.healthassistant.medicalexams..",
                             "com.healthassistant.medicalexamimport..",
-                            "com.healthassistant.audit.."
+                            "com.healthassistant.audit..",
+                            "com.healthassistant.finance.."
                     )
                     .and().resideOutsideOfPackage("..api..")
                     .should().notBePublic()

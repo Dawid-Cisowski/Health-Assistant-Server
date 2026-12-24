@@ -1,0 +1,157 @@
+package com.healthassistant.finance;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.format.DateTimeParseException;
+import java.util.Arrays;
+import java.util.Locale;
+import java.util.regex.Pattern;
+
+/** Parses raw tool arguments, turning anything unusable into a readable {@link FinanceValidationException}. */
+final class FinanceInput {
+
+    static final String CURRENCY = "PLN";
+
+    private static final BigDecimal MAX_AMOUNT = new BigDecimal("999999999.99");
+    private static final int MONEY_SCALE = 2;
+    private static final int MAX_NUMBER_LENGTH = 30;
+    private static final LocalDate MIN_DATE = LocalDate.of(2000, 1, 1);
+    private static final Pattern MONTH_FORMAT = Pattern.compile("\\d{4}-\\d{2}");
+
+    private FinanceInput() {
+    }
+
+    static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    static String text(String field, String value, int maxLength) {
+        if (isBlank(value)) {
+            throw new FinanceValidationException(field + " is required");
+        }
+        var cleaned = FinanceText.clean(value);
+        if (cleaned.isEmpty()) {
+            throw new FinanceValidationException(field + " is required");
+        }
+        if (cleaned.length() > maxLength) {
+            throw new FinanceValidationException(field + " is too long (max " + maxLength + " characters)");
+        }
+        return cleaned;
+    }
+
+    static String optionalText(String field, String value, int maxLength) {
+        return isBlank(value) ? null : text(field, value, maxLength);
+    }
+
+    static LocalDate date(String field, String value) {
+        if (isBlank(value)) {
+            throw new FinanceValidationException(field + " is required (YYYY-MM-DD)");
+        }
+        try {
+            var date = LocalDate.parse(value.strip());
+            if (date.isBefore(MIN_DATE) || date.getYear() > 9999) {
+                throw new FinanceValidationException(field + " is out of range, earliest accepted date is " + MIN_DATE);
+            }
+            return date;
+        } catch (DateTimeParseException e) {
+            throw invalid(field, value, "expected a date in YYYY-MM-DD format");
+        }
+    }
+
+    static LocalDate optionalDate(String field, String value) {
+        return isBlank(value) ? null : date(field, value);
+    }
+
+    static LocalDate pastOrPresentDate(String field, String value, LocalDate today) {
+        var date = date(field, value);
+        if (date.isAfter(today)) {
+            throw new FinanceValidationException(field + " cannot be in the future (today is " + today + ")");
+        }
+        return date;
+    }
+
+    static YearMonth month(String field, String value) {
+        if (isBlank(value)) {
+            throw new FinanceValidationException(field + " is required (YYYY-MM)");
+        }
+        if (!MONTH_FORMAT.matcher(value.strip()).matches()) {
+            throw invalid(field, value, "expected a month in YYYY-MM format");
+        }
+        try {
+            var month = YearMonth.parse(value.strip());
+            if (month.isBefore(YearMonth.from(MIN_DATE))) {
+                throw new FinanceValidationException(field + " is out of range, earliest accepted month is "
+                        + YearMonth.from(MIN_DATE));
+            }
+            return month;
+        } catch (DateTimeParseException e) {
+            throw invalid(field, value, "expected a month in YYYY-MM format");
+        }
+    }
+
+    static YearMonth pastOrPresentMonth(String field, String value, LocalDate today) {
+        var month = month(field, value);
+        if (month.isAfter(YearMonth.from(today))) {
+            throw new FinanceValidationException(field + " cannot be in the future");
+        }
+        return month;
+    }
+
+    static <E extends Enum<E>> E enumValue(Class<E> type, String field, String value) {
+        if (isBlank(value)) {
+            throw new FinanceValidationException(field + " is required, one of: " + allowed(type));
+        }
+        var candidate = value.strip().toUpperCase(Locale.ROOT);
+        return Arrays.stream(type.getEnumConstants())
+                .filter(constant -> constant.name().equals(candidate))
+                .findFirst()
+                .orElseThrow(() -> invalid(field, value, "allowed values: " + allowed(type)));
+    }
+
+    static <E extends Enum<E>> E optionalEnum(Class<E> type, String field, String value) {
+        return isBlank(value) ? null : enumValue(type, field, value);
+    }
+
+    /** Accepts a JSON number or a numeric string: one malformed amount must not reject a whole import batch. */
+    static BigDecimal money(String field, Object value) {
+        var text = value == null ? "" : value.toString().strip();
+        if (text.isEmpty()) {
+            throw new FinanceValidationException(field + " is required");
+        }
+        if (text.length() > MAX_NUMBER_LENGTH) {
+            throw new FinanceValidationException(field + " is not a valid number");
+        }
+        try {
+            var amount = new BigDecimal(text);
+            if (amount.abs().compareTo(MAX_AMOUNT) > 0) {
+                throw new FinanceValidationException(field + " is too large (max " + MAX_AMOUNT.toPlainString() + ")");
+            }
+            if (amount.signum() != 0 && amount.stripTrailingZeros().scale() > MONEY_SCALE) {
+                throw new FinanceValidationException(field + " can have at most 2 decimal places");
+            }
+            return amount.setScale(MONEY_SCALE, RoundingMode.HALF_UP);
+        } catch (NumberFormatException e) {
+            throw invalid(field, text, "expected a number, e.g. 35.94");
+        }
+    }
+
+    static BigDecimal positiveMoney(String field, Object value) {
+        var amount = money(field, value);
+        if (amount.signum() <= 0) {
+            throw new FinanceValidationException(field + " must be positive; use kind to tell expenses from income");
+        }
+        return amount;
+    }
+
+    static FinanceValidationException invalid(String field, String value, String expectation) {
+        var cleaned = FinanceText.clean(value);
+        var shown = cleaned.length() > MAX_NUMBER_LENGTH ? cleaned.substring(0, MAX_NUMBER_LENGTH) + "..." : cleaned;
+        return new FinanceValidationException("Invalid " + field + " '" + shown + "': " + expectation);
+    }
+
+    private static <E extends Enum<E>> String allowed(Class<E> type) {
+        return String.join(", ", Arrays.stream(type.getEnumConstants()).map(Enum::name).toList());
+    }
+}
