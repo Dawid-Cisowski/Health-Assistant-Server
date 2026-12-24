@@ -2,9 +2,15 @@ package com.healthassistant.finance;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.regex.Pattern;
@@ -19,6 +25,9 @@ final class FinanceInput {
     private static final int QUANTITY_SCALE = 8;
     private static final int MAX_NUMBER_LENGTH = 30;
     private static final LocalDate MIN_DATE = LocalDate.of(2000, 1, 1);
+    private static final DateTimeFormatter DATE_TIME =
+            DateTimeFormatter.ofPattern("uuuu-MM-dd[['T'][ ]HH:mm[:ss[.SSSSSSSSS][.SSSSSS][.SSS]][XXX]]")
+                    .withResolverStyle(ResolverStyle.STRICT);
     private static final Pattern MONTH_FORMAT = Pattern.compile("\\d{4}-\\d{2}");
 
     private FinanceInput() {
@@ -72,6 +81,32 @@ final class FinanceInput {
             throw new FinanceValidationException(field + " cannot be in the future (today is " + today + ")");
         }
         return date;
+    }
+
+    /** Broker exports give local time without an offset, so that is read as time in the given zone. */
+    static Instant optionalPastTime(String field, String value, Clock clock) {
+        if (isBlank(value)) {
+            return null;
+        }
+        try {
+            var parsed = DATE_TIME.parseBest(value.strip(), OffsetDateTime::from, LocalDateTime::from, LocalDate::from);
+            var instant = switch (parsed) {
+                case OffsetDateTime dateTime -> dateTime.toInstant();
+                case LocalDateTime dateTime -> dateTime.atZone(clock.getZone()).toInstant();
+                case LocalDate date -> date.atStartOfDay(clock.getZone()).toInstant();
+                default -> throw new IllegalStateException("Unexpected temporal type");
+            };
+            if (instant.isBefore(MIN_DATE.atStartOfDay(clock.getZone()).toInstant())) {
+                throw new FinanceValidationException(field + " is out of range, earliest accepted date is " + MIN_DATE);
+            }
+            if (instant.isAfter(clock.instant())) {
+                throw new FinanceValidationException(field + " cannot be in the future");
+            }
+            return instant;
+        } catch (DateTimeParseException e) {
+            throw new FinanceValidationException(
+                    invalidMessage(field, value, "expected YYYY-MM-DD HH:MM:SS, ISO-8601 or YYYY-MM-DD"), e);
+        }
     }
 
     static YearMonth month(String field, String value) {

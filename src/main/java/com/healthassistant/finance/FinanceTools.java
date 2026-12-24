@@ -157,19 +157,22 @@ class FinanceTools {
     @Tool(name = "financeRecordPositions",
           description = "Saves the open positions of one IKE or BROKERAGE account for one month and replaces all "
                   + "positions saved earlier for that account and month, so always send the complete set; repeating "
-                  + "an import is safe. Send one entry per ticker: add up the partial rows of an XTB export first. "
+                  + "an import is safe. Send every purchase lot as a separate entry, as in the partial rows of an XTB "
+                  + "export, and leave out the rows that sum them up; the same ticker may repeat. "
                   + "All or nothing: one invalid entry saves none. Positions do not change net worth, which comes "
                   + "from financeRecordMonthlySnapshot.")
     Object recordPositions(
             @ToolParam(description = "IKE or BROKERAGE account id from financeListAccounts") Long accountId,
             @ToolParam(description = "Month the export closes (YYYY-MM)") String month,
-            @ToolParam(description = "All open positions, one per ticker, at most 500") List<PositionItem> positions) {
+            @ToolParam(description = "All open lots, at most 500") List<PositionItem> positions) {
         return run("financeRecordPositions", () -> positionService.record(accountId, month, positions == null ? null
                 : positions.stream().map(item -> item == null ? null : item.toInput()).toList()));
     }
 
     @Tool(name = "financeGetPositions",
-          description = "Investment positions per account, largest first, with total value and profit. sharePercent is "
+          description = "Investment positions per account: every purchase lot in positions, largest first, and "
+                  + "totals per ticker in byTicker, with the purchase price averaged by volume (null when the price "
+                  + "of any lot is unknown). sharePercent is "
                   + "the share in the value of the account's positions, without cash. cashPln is the account balance "
                   + "recorded for the same month minus the positions, null when no balance was recorded.")
     Object getPositions(
@@ -298,17 +301,21 @@ class FinanceTools {
             @ToolParam(description = "e.g. NVDA.US, CSPX.UK, ETFBW20TR.PL") String ticker,
             @ToolParam(description = "e.g. Nvidia, Core S&P 500") String instrumentName,
             @ToolParam(description = "STOCK, ETF, ETC, CFD or OTHER") String category,
-            @ToolParam(description = "Number of units, may be fractional") Object volume,
-            @ToolParam(description = "Current value of the position in PLN, 0 or more") Object valuePln,
+            @ToolParam(required = false, description = "Broker's id of the lot, unique within the call")
+            String positionId,
+            @ToolParam(required = false, description = "When the lot was opened, e.g. 2025-01-15 14:30:25; "
+                    + "Polish time unless an offset is given") String openTime,
+            @ToolParam(description = "Number of units in the lot, may be fractional") Object volume,
+            @ToolParam(description = "Current value of the lot in PLN, 0 or more") Object valuePln,
             @ToolParam(required = false, description = "Current unit price in the instrument's currency")
             Object currentPrice,
-            @ToolParam(required = false, description = "Average purchase price in the instrument's currency")
+            @ToolParam(required = false, description = "Purchase price of the lot in the instrument's currency")
             Object openPrice,
-            @ToolParam(description = "Profit of the position in PLN, negative for a loss") Object netProfitPln) {
+            @ToolParam(description = "Profit of the lot in PLN, negative for a loss") Object netProfitPln) {
 
         PositionInput toInput() {
-            return new PositionInput(ticker, instrumentName, category, volume, valuePln, currentPrice, openPrice,
-                    netProfitPln);
+            return new PositionInput(ticker, instrumentName, category, positionId, openTime, volume, valuePln,
+                    currentPrice, openPrice, netProfitPln);
         }
     }
 

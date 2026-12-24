@@ -55,6 +55,71 @@ class FinancePositionsSpec extends BaseFinanceSpec {
         }
     }
 
+    def "purchase lots of one ticker are kept apart and summed up per ticker"() {
+        given:
+        def xtb = account("XTB", "BROKERAGE")
+        def export = [
+                position("NVDA.US", 300, [positionId: "101", openTime: "2024-07-10 15:30:25", volume: 1, openPrice: 100, netProfitPln: 80]),
+                position("NVDA.US", 600, [positionId: "102", openTime: "2024-12-02T14:00:00Z", volume: 3, openPrice: 140, netProfitPln: -30.50]),
+                position("CSPX.UK", 100, [positionId: "103", openTime: "2024-12-03", volume: 2])] as Map[]
+
+        when:
+        def saved = record(xtb, "2025-01", export)
+        record(xtb, "2025-01", export)
+        def read = tool("financeGetPositions", [accountId: xtb]).accounts[0]
+
+        then:
+        saved.saved == 3
+        storedPositions() == 3
+        read.positions.collect { [it.ticker, it.positionId, it.openTime, it.openPrice, it.valuePln, it.netProfitPln] } == [
+                ["NVDA.US", "102", "2024-12-02T15:00:00+01:00", 140.0, 600.00, -30.50],
+                ["NVDA.US", "101", "2024-07-10T15:30:25+02:00", 100.0, 300.00, 80.00],
+                ["CSPX.UK", "103", "2024-12-03T00:00:00+01:00", null, 100.00, 10.00]]
+
+        and: "the average is weighted by volume: (1 * 100 + 3 * 140) / 4"
+        with(read.byTicker[0]) {
+            ticker == "NVDA.US"
+            lotCount == 2
+            volume == 4
+            valuePln == 900
+            sharePercent == 90
+            netProfitPln == 49.50
+            averageOpenPrice == 130
+        }
+        read.byTicker[1].averageOpenPrice == null
+        read.totalValuePln == 1000
+    }
+
+    def "lots without a positionId may repeat, also next to lots that have one"() {
+        given:
+        def ike = account("IKE", "IKE")
+
+        when:
+        record(ike, "2025-01", position("ETFBW20TR.PL", 100, [openPrice: 50]), position("ETFBW20TR.PL", 100, [openPrice: 50]),
+                position("ETFBW20TR.PL", 200, [openPrice: 60, positionId: "7"]), position("ETFBW20TR.PL", 50, [positionId: " "]))
+        def read = tool("financeGetPositions", [accountId: ike]).accounts[0]
+
+        then:
+        read.positions*.positionId == ["7", null, null, null]
+        read.byTicker*.lotCount == [4]
+        read.byTicker[0].valuePln == 450
+        read.byTicker[0].averageOpenPrice == null
+    }
+
+    def "the same positionId may appear in different months and accounts"() {
+        given:
+        def xtb = account("XTB", "BROKERAGE")
+        def ike = account("IKE", "IKE")
+
+        when:
+        record(xtb, "2025-01", position("CSPX.UK", 1, [positionId: "1"]))
+        record(xtb, "2025-02", position("CSPX.UK", 1, [positionId: "1"]))
+        record(ike, "2025-02", position("CSPX.UK", 1, [positionId: "1"]))
+
+        then:
+        storedPositions() == 3
+    }
+
     def "a repeated import replaces the whole month and leaves other months and accounts alone"() {
         given:
         def xtb = account("XTB", "BROKERAGE")
@@ -87,7 +152,8 @@ class FinancePositionsSpec extends BaseFinanceSpec {
 
         when:
         def result = tool("financeRecordPositions", [accountId: 1, month: "2025-01",
-                                                     positions: [position("CSPX.UK", 100), position("NVDA.US", 5) + broken]] + call)
+                                                     positions: [position("CSPX.UK", 100, [positionId: "101"]),
+                                                                 position("NVDA.US", 5) + broken]] + call)
 
         then:
         result.error.contains(message)
@@ -109,7 +175,11 @@ class FinancePositionsSpec extends BaseFinanceSpec {
         "no instrument name"     | [instrumentName: null]      | [:]                  || "instrumentName is required"
         "no profit"              | [netProfitPln: null]        | [:]                  || "netProfitPln is required"
         "unknown category"       | [category: "CRYPTO"]        | [:]                  || "allowed values: STOCK, ETF, ETC, CFD, OTHER"
-        "ticker sent twice"      | [ticker: "cspx.uk"]         | [:]                  || "CSPX.UK"
+        "positionId repeated"    | [positionId: "101"]         | [:]                  || "only once in positions, repeated: 101"
+        "positionId too long"    | [positionId: "1" * 51]      | [:]                  || "positions[1]: positionId must be at most 50"
+        "account number as id"   | [positionId: "61109010140000071219812874"] | [:]   || "bank account number"
+        "bad open time"          | [openTime: "2025-02-30 10:00:00"] | [:]            || "positions[1]: Invalid openTime"
+        "future open time"       | [openTime: "2999-01-01"]    | [:]                  || "openTime cannot be in the future"
     }
 
     def "cash is the recorded balance of the same month minus the positions, net worth ignores positions"() {
@@ -151,7 +221,8 @@ class FinancePositionsSpec extends BaseFinanceSpec {
         def ike = account("IKE", "IKE")
         record(xtb, "2025-01", position("OLD.US", 999))
         record(xtb, "2025-02", position("CSPX.UK", 300, [volume: 1]), position("NVDA.US", 200, [category: "STOCK", netProfitPln: -40]))
-        record(ike, "2025-02", position("CSPX.UK", 400, [volume: 2.5]), position("SGLN.UK", 100, [category: "ETC"]))
+        record(ike, "2025-02", position("CSPX.UK", 150, [volume: 1, positionId: "1"]),
+                position("CSPX.UK", 250, [volume: 1.5, positionId: "2", netProfitPln: 0]), position("SGLN.UK", 100, [category: "ETC"]))
 
         when:
         def allocation = tool("financeGetPortfolioAllocation")

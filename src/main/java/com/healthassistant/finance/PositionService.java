@@ -6,20 +6,25 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.ZoneId;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+
+import static java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME;
 
 @Service
 @RequiredArgsConstructor
@@ -29,16 +34,19 @@ class PositionService {
     private static final int MAX_POSITIONS = 500;
     private static final int MAX_TICKER_LENGTH = 30;
     private static final int MAX_INSTRUMENT_NAME_LENGTH = 200;
+    private static final int MAX_POSITION_ID_LENGTH = 50;
+    private static final int PRICE_SCALE = 8;
     private static final Comparator<PortfolioPosition> LARGEST_FIRST =
             Comparator.comparing(PortfolioPosition::getValuePln).reversed()
-                    .thenComparing(PortfolioPosition::getTicker);
+                    .thenComparing(PortfolioPosition::getTicker)
+                    .thenComparing(PortfolioPosition::getId);
 
     private final PortfolioPositionRepository positions;
     private final FinanceAccountRepository accounts;
     private final BalanceSnapshotRepository snapshots;
     private final Clock financeClock;
 
-    /** Replaces the whole month, so that an instrument sold since the previous import disappears from it. */
+    /** Replaces the whole month, so that a lot sold since the previous import disappears from it. */
     @Transactional
     RecordedPositions record(Long accountId, String rawMonth, List<PositionInput> inputs) {
         var month = FinanceInput.pastOrPresentMonth("month", rawMonth, LocalDate.now(financeClock));
@@ -52,7 +60,7 @@ class PositionService {
         var parsed = IntStream.range(0, inputs.size())
                 .mapToObj(index -> parse(index, inputs.get(index), accountId, month))
                 .toList();
-        requireUniqueTickers(parsed);
+        requireUniquePositionIds(parsed);
 
         var replaced = positions.deleteMonth(accountId, month.toString());
         positions.saveAllAndFlush(parsed);
@@ -112,7 +120,10 @@ class PositionService {
         var balance = snapshots.findByAccountIdAndMonth(account.getId(), month).map(BalanceSnapshot::getBalance);
         return Optional.of(new AccountPositions(account.getId(), account.getName(), account.getType(), month, total,
                 totalProfit(held), balance.orElse(null), balance.map(value -> value.subtract(total)).orElse(null),
-                held.stream().map(position -> PositionView.of(position, total)).toList()));
+                held.stream().map(position -> PositionView.of(position, total, financeClock.getZone())).toList(),
+                groups(held, PortfolioPosition::getTicker, (ticker, lots) -> TickerSummary.of(ticker, lots, total),
+                        Comparator.comparing(TickerSummary::valuePln).reversed()
+                                .thenComparing(TickerSummary::ticker))));
     }
 
     private static FinanceAccount requireInvestmentAccount(Long accountId,
@@ -128,7 +139,7 @@ class PositionService {
         return account;
     }
 
-    private static PortfolioPosition parse(int index, PositionInput input, Long accountId, YearMonth month) {
+    private PortfolioPosition parse(int index, PositionInput input, Long accountId, YearMonth month) {
         try {
             if (input == null) {
                 throw new FinanceValidationException("Position is empty");
@@ -141,6 +152,8 @@ class PositionService {
                     .instrumentName(FinanceInput.text("instrumentName", input.instrumentName(),
                             MAX_INSTRUMENT_NAME_LENGTH))
                     .category(FinanceInput.enumValue(PositionCategory.class, "category", input.category()))
+                    .positionId(positionId(input.positionId()))
+                    .openTime(FinanceInput.optionalPastTime("openTime", input.openTime(), financeClock))
                     .volume(FinanceInput.positiveQuantity("volume", input.volume()))
                     .valuePln(nonNegativeValue(input.valuePln()))
                     .currentPrice(optionalPrice("currentPrice", input.currentPrice()))
@@ -155,6 +168,22 @@ class PositionService {
         }
     }
 
+    /** Kept exactly as sent: masking digits, as in descriptions, could make two ids equal. */
+    private static String positionId(String raw) {
+        if (FinanceInput.isBlank(raw)) {
+            return null;
+        }
+        var id = raw.strip();
+        if (id.length() > MAX_POSITION_ID_LENGTH || id.chars().anyMatch(Character::isISOControl)) {
+            throw new FinanceValidationException("positionId must be at most " + MAX_POSITION_ID_LENGTH
+                    + " characters, without line breaks");
+        }
+        if (FinanceText.containsBankAccountNumber(id)) {
+            throw new FinanceValidationException("positionId contains a bank account number, remove it");
+        }
+        return id;
+    }
+
     private static BigDecimal nonNegativeValue(Object raw) {
         var value = FinanceInput.money("valuePln", raw);
         if (value.signum() < 0) {
@@ -167,16 +196,18 @@ class PositionService {
         return raw == null ? null : FinanceInput.positiveQuantity(field, raw);
     }
 
-    private static void requireUniqueTickers(List<PortfolioPosition> parsed) {
+    private static void requireUniquePositionIds(List<PortfolioPosition> parsed) {
         var repeated = parsed.stream()
-                .collect(Collectors.groupingBy(PortfolioPosition::getTicker, Collectors.counting()))
+                .map(PortfolioPosition::getPositionId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()))
                 .entrySet().stream()
                 .filter(entry -> entry.getValue() > 1)
                 .map(Map.Entry::getKey)
                 .sorted()
                 .toList();
         if (!repeated.isEmpty()) {
-            throw new FinanceValidationException("Send one entry per ticker, add up the partial rows of: "
+            throw new FinanceValidationException("Each positionId can appear only once in positions, repeated: "
                     + String.join(", ", repeated) + ". Nothing was saved");
         }
     }
@@ -194,12 +225,16 @@ class PositionService {
         return Money.sum(held.stream().map(PortfolioPosition::getValuePln));
     }
 
+    private static BigDecimal totalVolume(Collection<PortfolioPosition> held) {
+        return held.stream().map(PortfolioPosition::getVolume).reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
     private static BigDecimal totalProfit(Collection<PortfolioPosition> held) {
         return Money.sum(held.stream().map(PortfolioPosition::getNetProfitPln));
     }
 
-    record PositionInput(String ticker, String instrumentName, String category, Object volume, Object valuePln,
-                         Object currentPrice, Object openPrice, Object netProfitPln) {
+    record PositionInput(String ticker, String instrumentName, String category, String positionId, String openTime,
+                         Object volume, Object valuePln, Object currentPrice, Object openPrice, Object netProfitPln) {
     }
 
     record RecordedPositions(Long accountId, String month, int saved, BigDecimal totalValuePln) {
@@ -210,17 +245,43 @@ class PositionService {
 
     record AccountPositions(Long accountId, String name, AccountType type, String month, BigDecimal totalValuePln,
                             BigDecimal totalNetProfitPln, BigDecimal accountBalance, BigDecimal cashPln,
-                            List<PositionView> positions) {
+                            List<PositionView> positions, List<TickerSummary> byTicker) {
     }
 
-    record PositionView(String ticker, String instrumentName, PositionCategory category, BigDecimal volume,
-                        BigDecimal valuePln, BigDecimal sharePercent, BigDecimal currentPrice, BigDecimal openPrice,
+    record PositionView(String ticker, String instrumentName, PositionCategory category, String positionId,
+                        String openTime, BigDecimal volume, BigDecimal valuePln, BigDecimal sharePercent, BigDecimal currentPrice, BigDecimal openPrice,
                         BigDecimal netProfitPln) {
 
-        static PositionView of(PortfolioPosition position, BigDecimal total) {
+        static PositionView of(PortfolioPosition position, BigDecimal total, ZoneId zone) {
+            var openTime = position.getOpenTime();
             return new PositionView(position.getTicker(), position.getInstrumentName(), position.getCategory(),
+                    position.getPositionId(),
+                    openTime == null ? null : ISO_OFFSET_DATE_TIME.format(openTime.atZone(zone)),
                     position.getVolume(), position.getValuePln(), Money.percentOf(position.getValuePln(), total),
                     position.getCurrentPrice(), position.getOpenPrice(), position.getNetProfitPln());
+        }
+    }
+
+    record TickerSummary(String ticker, String instrumentName, PositionCategory category, int lotCount,
+                         BigDecimal volume, BigDecimal valuePln, BigDecimal sharePercent, BigDecimal averageOpenPrice,
+                         BigDecimal netProfitPln) {
+
+        static TickerSummary of(String ticker, List<PortfolioPosition> lots, BigDecimal total) {
+            var value = totalValue(lots);
+            var volume = totalVolume(lots);
+            return new TickerSummary(ticker, lots.getFirst().getInstrumentName(), lots.getFirst().getCategory(),
+                    lots.size(), volume, value, Money.percentOf(value, total), averageOpenPrice(lots, volume),
+                    totalProfit(lots));
+        }
+
+        /** An average over only some of the lots would be misleading, so one unknown price makes it unknown. */
+        private static BigDecimal averageOpenPrice(List<PortfolioPosition> lots, BigDecimal volume) {
+            if (lots.stream().anyMatch(lot -> lot.getOpenPrice() == null)) {
+                return null;
+            }
+            return lots.stream().map(lot -> lot.getOpenPrice().multiply(lot.getVolume()))
+                    .reduce(BigDecimal.ZERO, BigDecimal::add)
+                    .divide(volume, PRICE_SCALE, RoundingMode.HALF_UP);
         }
     }
 
@@ -235,8 +296,7 @@ class PositionService {
         static TickerShare of(String ticker, List<PortfolioPosition> held, BigDecimal total) {
             var value = totalValue(held);
             return new TickerShare(ticker, held.getFirst().getInstrumentName(),
-                    held.stream().map(PortfolioPosition::getVolume).reduce(BigDecimal.ZERO, BigDecimal::add),
-                    value, Money.percentOf(value, total), totalProfit(held));
+                    totalVolume(held), value, Money.percentOf(value, total), totalProfit(held));
         }
     }
 

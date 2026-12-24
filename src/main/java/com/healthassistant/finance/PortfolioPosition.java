@@ -18,7 +18,7 @@ import lombok.NoArgsConstructor;
 import java.math.BigDecimal;
 import java.time.Instant;
 
-/** One instrument held on an investment account at the end of a month. Never edited: a new import replaces the month. */
+/** One purchase lot held on an investment account at the end of a month. Never edited: a new import replaces the month. */
 @Entity
 @Table(name = "finance_positions")
 @Getter
@@ -46,6 +46,13 @@ class PortfolioPosition {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private PositionCategory category;
+
+    /** The broker's identifier of the lot, null when the export has none. */
+    @Column(name = "position_id")
+    private String positionId;
+
+    @Column(name = "open_time")
+    private Instant openTime;
 
     @Column(nullable = false)
     private BigDecimal volume;

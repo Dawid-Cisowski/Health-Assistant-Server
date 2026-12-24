@@ -251,8 +251,8 @@ The AI agent is the interface: all tools are served from `/mcp` next to the heal
 | `financeRecordMonthlySnapshot` | Balances of all accounts for a month in one call; repeating it corrects them |
 | `financeGetNetWorth` | Net worth now, per account, change month over month and year to date |
 | `financeGetNetWorthHistory` | Net worth month by month, for a chart |
-| `financeRecordPositions` | All open positions of an IKE or brokerage account for a month; repeating it replaces the whole set |
-| `financeGetPositions` | Positions per account, largest first, with shares, profit and uninvested cash |
+| `financeRecordPositions` | All open positions (purchase lots) of an IKE or brokerage account for a month; repeating it replaces the whole set |
+| `financeGetPositions` | Purchase lots per account, totals per ticker with the average purchase price, profit and uninvested cash |
 | `financeGetPortfolioAllocation` | All investment accounts together: by ticker, category and account |
 | `financeGetMonthlySummary` | Complete monthly review: expenses, income, top 10, cash, median daily expenses, balances |
 | `financeGetCategoryTrends` | Monthly totals per category, for a chart |
@@ -287,7 +287,7 @@ The AI agent is the interface: all tools are served from `/mcp` next to the heal
 - **Cash balance** is the last recorded balance of `CASH` accounts plus later withdrawals minus cash expenses; `balanceEstimated` marks a derived value.
 - **Net worth**: an account without a balance for a month keeps its last known one and is listed in `notes`. A deactivated account stops counting after its last balance.
 - **Investment result** of IKE and brokerage accounts is the change of balance minus `contributions`; it needs both months recorded.
-- **Positions** are a detail layer and never change net worth. One entry per ticker: partial rows of an XTB export must be added up first. `valuePln` and `netProfitPln` are in PLN, unit prices in the instrument's currency.
+- **Positions** are a detail layer and never change net worth. Every purchase lot is a separate entry with its own `positionId`, `openTime`, `openPrice` and `netProfitPln`, so profit can be followed per purchase. Send the partial rows of an XTB export and leave out the rows that sum them up. `positionId` is optional but cannot repeat within a call. `averageOpenPrice` of a ticker is weighted by volume and null when any lot has no price. `valuePln` and `netProfitPln` are in PLN, unit prices in the instrument's currency.
 - **Cash on an investment account** is its recorded balance minus the positions of the same month; shares are calculated without cash.
 - **Categorization rules** ignore letter case and diacritics (`ŻABKA` matches `ZABKA`). The lowest priority number wins. Patterns of up to 3 characters (`BP`, `MOL`) match whole words only.
 - **Recurring payments** are judged against the last imported bank transaction, not today's date. Only monthly payments are detected, from at least 3 occurrences.
@@ -354,7 +354,7 @@ Located in `src/main/resources/db/migration`.
 - `finance_accounts` - Accounts and assets
 - `finance_transactions` - Expenses, income and transfers (unique `idempotency_key`)
 - `finance_balance_snapshots` - Monthly balances (unique per account and month)
-- `finance_positions` - Investment positions (unique per account, month and ticker)
+- `finance_positions` - Investment positions per purchase lot (unique per account, month and broker position id)
 - `finance_categorization_rules` - Description fragment → category
 
 ## Configuration
