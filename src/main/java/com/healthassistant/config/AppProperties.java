@@ -107,12 +107,21 @@ public class AppProperties {
         private String key;
         private String deviceId = "claude-ai";
         private boolean readOnly = false;
+        /** Optional second key that can call only the MCP tools and endpoints that do not modify data. */
+        private String readOnlyKey;
 
         @Setter(AccessLevel.NONE)
         private byte[] keyHash;
 
+        @Setter(AccessLevel.NONE)
+        private byte[] readOnlyKeyHash;
+
         public byte[] getKeyHash() {
             return keyHash == null ? null : keyHash.clone();
+        }
+
+        public byte[] getReadOnlyKeyHash() {
+            return readOnlyKeyHash == null ? null : readOnlyKeyHash.clone();
         }
 
         public void validate() {
@@ -126,6 +135,20 @@ public class AppProperties {
                 throw new IllegalStateException("app.api-key.key must be at least 32 characters long");
             }
             this.keyHash = computeSha256(key.getBytes(StandardCharsets.UTF_8));
+            validateReadOnlyKey();
+        }
+
+        private void validateReadOnlyKey() {
+            if (readOnlyKey == null || readOnlyKey.isBlank()) {
+                return;
+            }
+            if (readOnlyKey.length() < 32) {
+                throw new IllegalStateException("app.api-key.read-only-key must be at least 32 characters long");
+            }
+            if (readOnlyKey.equals(key)) {
+                throw new IllegalStateException("app.api-key.read-only-key must differ from app.api-key.key");
+            }
+            this.readOnlyKeyHash = computeSha256(readOnlyKey.getBytes(StandardCharsets.UTF_8));
         }
 
         private static byte[] computeSha256(byte[] input) {
