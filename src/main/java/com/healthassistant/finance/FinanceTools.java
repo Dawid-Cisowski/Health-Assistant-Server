@@ -1,6 +1,7 @@
 package com.healthassistant.finance;
 
 import com.healthassistant.finance.NetWorthService.BalanceInput;
+import com.healthassistant.finance.PositionService.PositionInput;
 import com.healthassistant.finance.TransactionParser.TransactionInput;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -34,6 +35,7 @@ class FinanceTools {
     private final FinanceAccountService accountService;
     private final FinanceTransactionService transactionService;
     private final NetWorthService netWorthService;
+    private final PositionService positionService;
     private final MonthlySummaryService summaryService;
     private final CategoryTrendService trendService;
     private final CategorizationService categorizationService;
@@ -150,6 +152,47 @@ class FinanceTools {
         return run("financeGetNetWorthHistory", () -> netWorthService.history(from, to));
     }
 
+    // ==================== INVESTMENT POSITIONS ====================
+
+    @Tool(name = "financeRecordPositions",
+          description = "Saves the open positions of one IKE or BROKERAGE account for one month and replaces all "
+                  + "positions saved earlier for that account and month, so always send the complete set; repeating "
+                  + "an import is safe. Send every purchase lot as a separate entry, as in the partial rows of an XTB "
+                  + "export, and leave out the rows that sum them up; the same ticker may repeat. "
+                  + "All or nothing: one invalid entry saves none. Positions do not change net worth, which comes "
+                  + "from financeRecordMonthlySnapshot.")
+    Object recordPositions(
+            @ToolParam(description = "IKE or BROKERAGE account id from financeListAccounts") Long accountId,
+            @ToolParam(description = "Month the export closes (YYYY-MM)") String month,
+            @ToolParam(description = "All open lots, at most 500") List<PositionItem> positions) {
+        return run("financeRecordPositions", () -> positionService.record(accountId, month, positions == null ? null
+                : positions.stream().map(item -> item == null ? null : item.toInput()).toList()));
+    }
+
+    @Tool(name = "financeGetPositions",
+          description = "Investment positions per account: every purchase lot in positions, largest first, and "
+                  + "totals per ticker in byTicker, with the purchase price averaged by volume (null when the price "
+                  + "of any lot is unknown). sharePercent is "
+                  + "the share in the value of the account's positions, without cash. cashPln is the account balance "
+                  + "recorded for the same month minus the positions, null when no balance was recorded.")
+    Object getPositions(
+            @ToolParam(required = false, description = "Account id, default: every account with positions")
+            Long accountId,
+            @ToolParam(required = false, description = "YYYY-MM, default: the latest month saved for each account")
+            String month) {
+        return run("financeGetPositions", () -> positionService.find(accountId, month));
+    }
+
+    @Tool(name = "financeGetPortfolioAllocation",
+          description = "Allocation of all IKE and BROKERAGE positions in one month: by ticker, category and account, "
+                  + "with value, share and profit. Cash is not included. accountsWithoutPositions lists active "
+                  + "investment accounts with nothing saved for that month, so missing from the totals.")
+    Object getPortfolioAllocation(
+            @ToolParam(required = false, description = "YYYY-MM, default: the latest month with any positions")
+            String month) {
+        return run("financeGetPortfolioAllocation", () -> positionService.allocation(month));
+    }
+
     // ==================== SUMMARIES ====================
 
     @Tool(name = "financeGetMonthlySummary",
@@ -251,6 +294,28 @@ class FinanceTools {
 
         BalanceInput toInput() {
             return new BalanceInput(accountId, balance, contributions, note);
+        }
+    }
+
+    record PositionItem(
+            @ToolParam(description = "e.g. NVDA.US, CSPX.UK, ETFBW20TR.PL") String ticker,
+            @ToolParam(description = "e.g. Nvidia, Core S&P 500") String instrumentName,
+            @ToolParam(description = "STOCK, ETF, ETC, CFD or OTHER") String category,
+            @ToolParam(required = false, description = "Broker's id of the lot, unique within the call")
+            String positionId,
+            @ToolParam(required = false, description = "When the lot was opened, e.g. 2025-01-15 14:30:25; "
+                    + "Polish time unless an offset is given") String openTime,
+            @ToolParam(description = "Number of units in the lot, may be fractional") Object volume,
+            @ToolParam(description = "Current value of the lot in PLN, 0 or more") Object valuePln,
+            @ToolParam(required = false, description = "Current unit price in the instrument's currency")
+            Object currentPrice,
+            @ToolParam(required = false, description = "Purchase price of the lot in the instrument's currency")
+            Object openPrice,
+            @ToolParam(description = "Profit of the lot in PLN, negative for a loss") Object netProfitPln) {
+
+        PositionInput toInput() {
+            return new PositionInput(ticker, instrumentName, category, positionId, openTime, volume, valuePln,
+                    currentPrice, openPrice, netProfitPln);
         }
     }
 

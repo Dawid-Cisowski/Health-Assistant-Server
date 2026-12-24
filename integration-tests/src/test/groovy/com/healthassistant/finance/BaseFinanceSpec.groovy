@@ -12,7 +12,7 @@ abstract class BaseFinanceSpec extends BaseIntegrationSpec {
     private String sessionId
 
     def setup() {
-        jdbcTemplate.execute("TRUNCATE finance_transactions, finance_balance_snapshots, finance_accounts RESTART IDENTITY")
+        jdbcTemplate.execute("TRUNCATE finance_positions, finance_transactions, finance_balance_snapshots, finance_accounts RESTART IDENTITY")
         sessionId = null
     }
 
