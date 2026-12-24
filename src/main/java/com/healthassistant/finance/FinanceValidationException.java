@@ -6,4 +6,8 @@ class FinanceValidationException extends RuntimeException {
     FinanceValidationException(String message) {
         super(message);
     }
+
+    FinanceValidationException(String message, Throwable cause) {
+        super(message, cause);
+    }
 }

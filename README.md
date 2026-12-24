@@ -60,6 +60,13 @@ Backend server for managing health data with Health Connect integration, AI assi
 - **Workout Routines**: Training templates with default sets
 - **Volume Tracking**: Total volume, working volume, max weights
 
+### Personal Finance (MCP)
+- **Accounts and net worth**: monthly balances of bank, savings, IKE and brokerage accounts, change month over month and year to date
+- **Bank import**: up to 500 transactions per call, deduplicated by `idempotencyKey`
+- **Monthly review in one call**: expenses by category, income, cash, top expenses, net worth
+- **Recurring payments** and rule-based categorization
+- See [Finance Module](#finance-module)
+
 ### Security
 - **HMAC-SHA256 Authentication**: Signature on every request
 - **Replay Protection**: Nonce cache with TTL
@@ -70,7 +77,7 @@ Backend server for managing health data with Health Connect integration, AI assi
 
 ## Architecture
 
-### 23 Modules (Spring Modulith)
+### Modules (Spring Modulith)
 
 ```
 com.healthassistant/
@@ -94,6 +101,7 @@ com.healthassistant/
 ├── assistant/       # AI chat with Gemini (18 tools: read + mutation)
 ├── notifications/   # FCM push notifications (daily/weekly/monthly)
 ├── reports/         # Health reports generation
+├── finance/         # Personal finance, exposed only through MCP tools
 ├── googlefit/       # Historical sync with Google Fit
 ├── security/        # HMAC filter, nonce cache
 └── config/          # Configuration, exception handling
@@ -225,6 +233,66 @@ StoreHealthEventsCommandHandler
 |--------|----------|-------------|
 | POST | `/v1/admin/reproject` | Rebuild projections |
 
+## Finance Module
+
+A separate bounded context in the same application: own tables (`finance_*`), no dependency on the health modules in
+either direction, no REST endpoints. It runs in the existing Cloud Run service and database, so it adds no infrastructure.
+The AI agent is the interface: all tools are served from `/mcp` next to the health tools.
+
+### MCP Tools
+
+| Tool | Purpose |
+|------|---------|
+| `financeRegisterAccount`, `financeListAccounts`, `financeUpdateAccount` | Registry of accounts and assets |
+| `financeImportTransactions` | Batch import (max 500), returns `imported`, `skippedDuplicates`, `failed` and `errors` per item |
+| `financeRecordExpense` | Single expense that is not in a bank export, e.g. cash (`source=CASH`) |
+| `financeGetTransactions` | List filtered by date range, category, account, kind and limit |
+| `financeRecordMonthlySnapshot` | Balances of all accounts for a month in one call; repeating it corrects them |
+| `financeGetNetWorth` | Net worth now, per account, change month over month and year to date |
+| `financeGetNetWorthHistory` | Net worth month by month, for a chart |
+| `financeGetMonthlySummary` | Complete monthly review: expenses, income, top 10, cash, median daily expenses, balances |
+| `financeGetCategoryTrends` | Monthly totals per category, for a chart |
+| `financeListCategorizationRules`, `financeAddCategorizationRule`, `financeDeleteCategorizationRule` | Categorization rules |
+| `financeRecategorize` | Applies the rules to transactions categorized as `OTHER` / `OTHER_INCOME` |
+| `financeGetRecurringPayments` | Monthly subscriptions and bills with the predicted next payment |
+
+### Import Item
+
+```json
+{
+  "date": "2026-12-01",
+  "amount": 35.94,
+  "kind": "EXPENSE",
+  "category": "FOOD_AND_DRINKS",
+  "description": "LIDL",
+  "idempotencyKey": "mbank-2026-12-01-35.94-lidl-1",
+  "source": "MBANK_PDF"
+}
+```
+
+- **Kinds**: `EXPENSE`, `INCOME`, `TRANSFER` (own accounts; no category, counted neither as expense nor income)
+- **Expense categories**: `FOOD_AND_DRINKS`, `TRANSPORT`, `SHOPPING`, `ENTERTAINMENT`, `SUBSCRIPTIONS`, `HEALTH`, `HOUSING`, `UTILITIES`, `EDUCATION`, `TRAVEL`, `BUSINESS`, `OTHER`
+- **Income categories**: `BUSINESS_INCOME`, `SALARY`, `INTEREST`, `REFUND`, `OTHER_INCOME`
+- **Sources**: `MBANK_PDF`, `MBANK_CSV`, `MANUAL`, `CASH`
+- **Account types**: `BUSINESS`, `PERSONAL_SPENDING`, `PERSONAL_SAVINGS`, `IKE`, `BROKERAGE`, `CASH`, `OTHER`
+
+### Rules Worth Knowing
+
+- **ATM withdrawals** are recognised by description (e.g. "wypłata w bankomacie") and reported as cash, not as expenses, even when imported as `EXPENSE`. Otherwise cash spending would be counted twice.
+- **Cash balance** is the last recorded balance of `CASH` accounts plus later withdrawals minus cash expenses; `balanceEstimated` marks a derived value.
+- **Net worth**: an account without a balance for a month keeps its last known one and is listed in `notes`. A deactivated account stops counting after its last balance.
+- **Investment result** of IKE and brokerage accounts is the change of balance minus `contributions`; it needs both months recorded.
+- **Categorization rules** ignore letter case and diacritics (`ŻABKA` matches `ZABKA`). The lowest priority number wins. Patterns of up to 3 characters (`BP`, `MOL`) match whole words only.
+- **Recurring payments** are judged against the last imported bank transaction, not today's date. Only monthly payments are detected, from at least 3 occurrences.
+- **Currency** is PLN only; days and months follow `Europe/Warsaw`.
+- **Privacy**: Polish account numbers and card numbers are removed from names, descriptions and notes before saving. Logs contain counts only, never amounts or descriptions.
+
+### Access
+
+`/mcp` uses the Bearer key (`CLAUDE_API_KEY`), as for the health tools. An optional second key, `CLAUDE_READ_ONLY_KEY`,
+can call only the tools that do not modify data (names starting with `get`, `search`, `financeGet`, `financeList`);
+other calls get `403 API_KEY_READ_ONLY`.
+
 ## Event Types
 
 | Event Type | Fields | Validation |
@@ -248,7 +316,7 @@ StoreHealthEventsCommandHandler
 
 ## Database Schema
 
-### 48 Flyway Migrations (V1-V48)
+Flyway migrations are in `src/main/resources/db/migration`.
 
 **Core Tables**:
 - `health_events` - Event log (JSONB payload, GIN index, version)
@@ -273,6 +341,12 @@ StoreHealthEventsCommandHandler
 - `routines`, `routine_exercises` - Workout templates
 - `meal_import_drafts` - AI draft flow for meals
 
+**Finance Tables**:
+- `finance_accounts` - Accounts and assets
+- `finance_transactions` - Expenses, income and transfers (unique `idempotency_key`)
+- `finance_balance_snapshots` - Monthly balances (unique per account and month)
+- `finance_categorization_rules` - Description fragment → category
+
 ## Configuration
 
 ### Required
@@ -289,6 +363,10 @@ export HMAC_TOLERANCE_SEC=600          # Timestamp tolerance (default: 600)
 export NONCE_CACHE_TTL_SEC=600         # Nonce cache TTL (default: 600)
 export GEMINI_API_KEY=your-key         # For AI Assistant
 export GEMINI_MODEL=gemini-3-flash-preview
+export MCP_ENABLED=true                # MCP server at /mcp (default: false)
+export CLAUDE_API_KEY_ENABLED=true     # Bearer key authentication (default: false)
+export CLAUDE_API_KEY=...              # Read/write key, at least 32 characters
+export CLAUDE_READ_ONLY_KEY=...        # Optional read-only key, at least 32 characters
 export GOOGLE_FIT_CLIENT_ID=...        # For historical sync
 export GOOGLE_FIT_CLIENT_SECRET=...
 export GOOGLE_FIT_REFRESH_TOKEN=...
@@ -343,6 +421,7 @@ open integration-tests/build/reports/tests/test/index.html
 - **Import**: WorkoutImport, MealImport, SleepImport, MealImportDraft, MealImportEdgeCases
 - **AI Evaluation**: Hallucination, ToolErrorHandling, ConversationAccuracy, ContentFiltering, PromptInjection, StreamErrorRecovery, ConcurrentRequests, MultiToolQuery, MutationTools, DailySummaryEvaluation
 - **AI Import**: WorkoutImportAI, SleepImportAI, MealImportAI, WeightImportAI
+- **Finance**: Accounts, Transactions, NetWorth, Summary, Categorization, RecurringPayments, Access (over the MCP protocol)
 - **Security**: HmacAuthentication, EventSecurity, GlobalExceptionHandler, RateLimiting, Guardrails
 - **Concurrency**: OptimisticLocking
 - **AI Features**: AiDailySummary, AiDailySummaryCache

@@ -56,7 +56,8 @@ final class FinanceInput {
             }
             return date;
         } catch (DateTimeParseException e) {
-            throw invalid(field, value, "expected a date in YYYY-MM-DD format");
+            throw new FinanceValidationException(
+                    invalidMessage(field, value, "expected a date in YYYY-MM-DD format"), e);
         }
     }
 
@@ -87,7 +88,8 @@ final class FinanceInput {
             }
             return month;
         } catch (DateTimeParseException e) {
-            throw invalid(field, value, "expected a month in YYYY-MM format");
+            throw new FinanceValidationException(
+                    invalidMessage(field, value, "expected a month in YYYY-MM format"), e);
         }
     }
 
@@ -133,7 +135,8 @@ final class FinanceInput {
             }
             return amount.setScale(MONEY_SCALE, RoundingMode.HALF_UP);
         } catch (NumberFormatException e) {
-            throw invalid(field, text, "expected a number, e.g. 35.94");
+            throw new FinanceValidationException(
+                    invalidMessage(field, text, "expected a number, e.g. 35.94"), e);
         }
     }
 
@@ -145,10 +148,14 @@ final class FinanceInput {
         return amount;
     }
 
-    static FinanceValidationException invalid(String field, String value, String expectation) {
+    private static FinanceValidationException invalid(String field, String value, String expectation) {
+        return new FinanceValidationException(invalidMessage(field, value, expectation));
+    }
+
+    private static String invalidMessage(String field, String value, String expectation) {
         var cleaned = FinanceText.clean(value);
         var shown = cleaned.length() > MAX_NUMBER_LENGTH ? cleaned.substring(0, MAX_NUMBER_LENGTH) + "..." : cleaned;
-        return new FinanceValidationException("Invalid " + field + " '" + shown + "': " + expectation);
+        return "Invalid " + field + " '" + shown + "': " + expectation;
     }
 
     private static <E extends Enum<E>> String allowed(Class<E> type) {
