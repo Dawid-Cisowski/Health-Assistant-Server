@@ -2,8 +2,8 @@ plugins {
     java
     groovy
     jacoco
-    id("org.springframework.boot") version "4.1.0-M2"
-    id("org.springframework.boot.aot") version "4.1.0-M2"
+    id("org.springframework.boot") version "4.2.1"
+    id("org.springframework.boot.aot") version "4.2.1"
     id("io.spring.dependency-management") version "1.1.7"
     id("org.graalvm.buildtools.native") version "0.10.4"
     id("com.github.spotbugs") version "6.0.26"
@@ -41,8 +41,8 @@ repositories {
 
 dependencyManagement {
     imports {
-        mavenBom("org.springframework.ai:spring-ai-bom:2.0.0-M3")
-        mavenBom("org.springframework.modulith:spring-modulith-bom:2.0.1")
+        mavenBom("org.springframework.ai:spring-ai-bom:2.1.1")
+        mavenBom("org.springframework.modulith:spring-modulith-bom:2.2.0")
     }
 }
 
@@ -80,11 +80,8 @@ dependencies {
     // Cache
     implementation("com.github.ben-manes.caffeine:caffeine")
 
-    // OpenAPI documentation (Spring Boot 4.0 compatible)
-    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.0.2")
-
-    // JSON processing
-    implementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310")
+    // OpenAPI documentation (Spring Boot 4.2 + Jackson 3 compatible)
+    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.3.1")
 
     // Micrometer for metrics
     implementation("io.micrometer:micrometer-registry-prometheus")
@@ -92,8 +89,8 @@ dependencies {
     implementation("io.micrometer:micrometer-registry-stackdriver") {
         exclude(group = "io.grpc", module = "grpc-xds")
     }
-    // gRPC dependencies - aligned to 1.70.0 to match google-genai transitive deps
-    implementation("io.grpc:grpc-netty-shaded:1.70.0")
+    // gRPC dependencies - aligned to 1.84.1 to match google-genai 2.7.0 transitive deps
+    implementation("io.grpc:grpc-netty-shaded:1.84.1")
 
     // Lombok for reducing boilerplate
     compileOnly("org.projectlombok:lombok")
@@ -113,8 +110,8 @@ dependencies {
     // Testing (basic unit test support only)
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.modulith:spring-modulith-starter-test")
-    testImplementation("com.tngtech.archunit:archunit-junit5:1.3.0")
-    testImplementation("org.spockframework:spock-core:2.4-groovy-5.0")
+    testImplementation("com.tngtech.archunit:archunit-junit5:1.5.1")
+    testImplementation("org.spockframework:spock-core:2.5-groovy-5.0")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
