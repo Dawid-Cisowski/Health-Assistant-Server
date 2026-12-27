@@ -29,6 +29,7 @@ class MealImportJobProcessor implements MealImportJobProcessorPort {
     private final MealImportService mealImportService;
     private final ObjectMapper objectMapper;
 
+    @Override
     @Async("mealImportExecutor")
     public void processJob(UUID jobId, MealImportJobType jobType, String deviceIdStr,
                            String description, List<MealImportJob.ImageEntry> imageData) {

@@ -8,7 +8,7 @@
 
 Backend server for managing health data with Health Connect integration, AI assistant, and meal/workout tracking.
 
-**Tech Stack**: Java 21 + Spring Boot 4.0.2 + PostgreSQL 16 + Spring AI 2.0 (Gemini) + Spring Modulith
+**Tech Stack**: Java 21 + Spring Boot 4.2.1 + PostgreSQL 16 + Spring AI 2.1 (Gemini) + Spring Modulith 2.2
 
 ## Features
 
@@ -443,14 +443,15 @@ open integration-tests/build/reports/tests/test/index.html
 | Category | Technology |
 |----------|------------|
 | Language | Java 21 (Virtual Threads) |
-| Framework | Spring Boot 4.0.2 |
-| AI | Spring AI 2.0.0-M2 + Gemini 3 Flash |
-| Architecture | Spring Modulith 2.0.1 |
+| Framework | Spring Boot 4.2.1 (Spring Framework 7.1) |
+| AI | Spring AI 2.1.1 + Gemini 3 Flash |
+| Architecture | Spring Modulith 2.2.0 |
 | Database | PostgreSQL 16 (JSONB) |
 | Migrations | Flyway |
-| Build | Gradle 8.5+ (Kotlin DSL) |
+| Build | Gradle 8.14+ (Kotlin DSL) |
 | Caching | Caffeine |
-| HTTP Client | OpenFeign |
+| HTTP Client | Spring RestClient |
+| JSON | Jackson 3 |
 | Mapping | MapStruct |
 | Testing | Spock + Testcontainers + REST Assured |
 | Quality | SpotBugs + PMD + JaCoCo |
@@ -502,6 +503,6 @@ curl http://localhost:8080/actuator/prometheus
 
 ---
 
-**Built with Java 21 + Spring Boot 4.0.2 + Spring AI 2.0**
+**Built with Java 21 + Spring Boot 4.2.1 + Spring AI 2.1 + Spring Modulith 2.2**
 
 Copyright 2026. All rights reserved.

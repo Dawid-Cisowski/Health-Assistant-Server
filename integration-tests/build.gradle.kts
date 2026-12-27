@@ -4,7 +4,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 plugins {
     groovy
     jacoco
-    id("org.springframework.boot") version "4.1.0-M2"
+    id("org.springframework.boot") version "4.2.1"
     id("io.spring.dependency-management") version "1.1.7"
 }
 
@@ -37,8 +37,8 @@ repositories {
 
 dependencyManagement {
     imports {
-        mavenBom("org.springframework.ai:spring-ai-bom:2.0.0-M3")
-        mavenBom("org.springframework.modulith:spring-modulith-bom:2.0.1")
+        mavenBom("org.springframework.ai:spring-ai-bom:2.1.1")
+        mavenBom("org.springframework.modulith:spring-modulith-bom:2.2.0")
         mavenBom("org.testcontainers:testcontainers-bom:1.21.4")
     }
 }
@@ -67,9 +67,9 @@ dependencies {
     testImplementation("org.testcontainers:postgresql")
     testImplementation("org.testcontainers:spock")
 
-    // Spock Framework (Groovy testing) - Groovy 5.0 for Spring Boot 4.0 compatibility
-    testImplementation("org.spockframework:spock-core:2.4-groovy-5.0")
-    testImplementation("org.spockframework:spock-spring:2.4-groovy-5.0")
+    // Spock Framework (Groovy testing) - Groovy 5.0 + Spring 7 support
+    testImplementation("org.spockframework:spock-core:2.5-groovy-5.0")
+    testImplementation("org.spockframework:spock-spring:2.5-groovy-5.0")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 
     // REST Assured for API testing (6.0.0+ for Groovy 5 support)

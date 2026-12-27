@@ -35,7 +35,7 @@ class ModularityTests {
         );
 
         var actualModules = modules.stream()
-                .map(ApplicationModule::getName)
+                .map(module -> module.getIdentifier().toString())
                 .collect(Collectors.toSet());
 
         assertThat(actualModules).containsExactlyInAnyOrderElementsOf(expectedModules);
@@ -59,7 +59,7 @@ class ModularityTests {
         projectionModules.forEach(projName -> {
             var module = modules.getModuleByName(projName).orElseThrow();
             var dependencies = module.getBootstrapDependencies(modules)
-                    .map(ApplicationModule::getName)
+                    .map(dep -> dep.getIdentifier().toString())
                     .collect(Collectors.toSet());
             assertThat(dependencies)
                     .as("Module %s should not depend on import modules", projName)
@@ -73,7 +73,7 @@ class ModularityTests {
 
         var module = modules.getModuleByName("healthevents").orElseThrow();
         var dependencies = module.getBootstrapDependencies(modules)
-                .map(ApplicationModule::getName)
+                .map(dep -> dep.getIdentifier().toString())
                 .collect(Collectors.toSet());
 
         assertThat(dependencies)

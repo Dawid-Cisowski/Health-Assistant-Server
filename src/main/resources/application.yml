@@ -71,9 +71,8 @@ spring:
       genai:
         api-key: ${GEMINI_API_KEY}
         chat:
-          options:
-            model: ${GEMINI_MODEL:gemini-3-flash-preview}
-            temperature: 0.8
+          model: ${GEMINI_MODEL:gemini-3-flash-preview}
+          temperature: 0.8
     chat:
       observations:
         include-prompt: false

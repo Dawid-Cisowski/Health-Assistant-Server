@@ -9,7 +9,7 @@ import io.micrometer.core.instrument.Timer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.client.advisor.ToolCallAdvisor;
+import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -36,7 +36,7 @@ class AssistantService implements AssistantFacade {
     private static final ZoneId POLAND_ZONE = ZoneId.of("Europe/Warsaw");
 
     private final ChatClient chatClient;
-    private final ToolCallAdvisor toolCallAdvisor;
+    private final ToolCallingAdvisor toolCallingAdvisor;
     private final HealthTools healthTools;
     private final ConversationService conversationService;
     private final UserMemoryService userMemoryService;
@@ -280,7 +280,7 @@ class AssistantService implements AssistantFacade {
                 .messages(ctx.messages())
                 .tools(healthTools)
                 .toolContext(Map.of(HealthTools.TOOL_CONTEXT_DEVICE_ID, ctx.deviceId()))
-                .advisors(toolCallAdvisor)
+                .advisors(toolCallingAdvisor)
                 .stream()
                 .content()
                 .subscribeOn(Schedulers.boundedElastic())
