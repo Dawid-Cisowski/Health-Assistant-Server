@@ -3,7 +3,7 @@ package com.healthassistant.assistant;
 import com.healthassistant.assistant.advisor.ChatGuardrailAdvisor;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.client.advisor.ToolCallAdvisor;
+import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -26,8 +26,8 @@ class AssistantConfiguration {
     }
 
     @Bean
-    ToolCallAdvisor toolCallAdvisor() {
-        return ToolCallAdvisor.builder().build();
+    ToolCallingAdvisor toolCallingAdvisor() {
+        return ToolCallingAdvisor.builder().build();
     }
 
     @Bean
