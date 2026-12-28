@@ -79,7 +79,7 @@ class MedicalExamsService implements MedicalExamsFacade {
                 .filter(e -> specialty == null || (e.getSpecialties() != null && e.getSpecialties().contains(specialty)))
                 .filter(e -> examType == null || examType.equals(e.getExamType().getCode()))
                 .filter(e -> !Boolean.TRUE.equals(abnormal) || ExaminationStatus.ABNORMAL == e.getStatus())
-                .map(ExaminationResponseMapper::toSummaryResponse)
+                .map(exam -> ExaminationResponseMapper.toSummaryResponse(exam, this::resolveAttachmentPublicUrl))
                 .toList();
     }
 
@@ -211,7 +211,7 @@ class MedicalExamsService implements MedicalExamsFacade {
                 : examinationRepository.findAllByDeviceIdAndExamTypeCodeWithDetails(deviceId, examTypeCode);
 
         return exams.stream()
-                .map(ExaminationResponseMapper::toSummaryResponse)
+                .map(exam -> ExaminationResponseMapper.toSummaryResponse(exam, this::resolveAttachmentPublicUrl))
                 .toList();
     }
 
@@ -292,7 +292,9 @@ class MedicalExamsService implements MedicalExamsFacade {
     @Transactional(readOnly = true)
     public AttachmentDownloadUrlResponse getAttachmentDownloadUrl(String deviceId, UUID examId, UUID attachmentId) {
         var exam = findExamForDevice(deviceId, examId);
-        var attachment = exam.findAttachment(attachmentId).orElseThrow(() -> new AttachmentNotFoundException(attachmentId));
+        var attachment = exam.findAttachment(attachmentId)
+                .filter(ExaminationAttachment::isReady)
+                .orElseThrow(() -> new AttachmentNotFoundException(attachmentId));
         var url = fileStorageService.generateDownloadUrl(attachment.getStorageKey());
         log.info("Generated download URL for attachment {} in examination {} for device {}",
                 attachmentId, examId, maskDeviceId(deviceId));
@@ -305,7 +307,9 @@ class MedicalExamsService implements MedicalExamsFacade {
     public List<ExaminationAttachmentResponse> getAttachments(String deviceId, UUID examId) {
         findExamForDevice(deviceId, examId);
         return attachmentRepository.findByExaminationId(examId).stream()
-                .map(ExaminationResponseMapper::toAttachmentResponse)
+                .filter(ExaminationAttachment::isReady)
+                .map(attachment -> ExaminationResponseMapper.toAttachmentResponse(
+                        attachment, resolveAttachmentPublicUrl(attachment)))
                 .toList();
     }
 
@@ -383,7 +387,7 @@ class MedicalExamsService implements MedicalExamsFacade {
                 null, null, entry.valueText(), entry.sortOrder());
     }
 
-    private void enrichWithMarkerDefinition(LabResult result) {
+    void enrichWithMarkerDefinition(LabResult result) {
         markerDefinitionRepository.findByCode(result.getMarkerCode()).ifPresent(markerDef -> {
             // Normalize category to the standardized code from marker_definitions,
             // replacing raw document section names like "Lipidogram" or "Morfologia".
@@ -413,14 +417,24 @@ class MedicalExamsService implements MedicalExamsFacade {
                 .orElse(null);
     }
 
-    private ExaminationDetailResponse toDetailResponse(Examination exam) {
+    ExaminationDetailResponse toDetailResponse(Examination exam) {
         var linkedExaminations = examinationLinkRepository.findAllLinksForExamination(exam.getId()).stream()
                 .map(link -> link.getExaminationA().getId().equals(exam.getId())
                         ? link.getExaminationB() : link.getExaminationA())
                 .map(ExaminationResponseMapper::toLinkedExaminationResponse)
                 .toList();
 
-        return ExaminationResponseMapper.toDetailResponse(exam, linkedExaminations);
+        return ExaminationResponseMapper.toDetailResponse(exam, linkedExaminations, this::resolveAttachmentPublicUrl);
+    }
+
+    String resolveAttachmentPublicUrl(ExaminationAttachment attachment) {
+        if ("GCS".equals(attachment.getStorageProvider())) {
+            var freshUrl = fileStorageService.generateDownloadUrl(attachment.getStorageKey());
+            if (freshUrl != null) {
+                return freshUrl;
+            }
+        }
+        return attachment.getPublicUrl();
     }
 
     private String buildLikePattern(String q) {

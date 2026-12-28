@@ -71,6 +71,13 @@ class ExaminationAttachment {
     @Column(length = 500)
     private String description;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "upload_status", nullable = false, length = 20)
+    private AttachmentUploadStatus uploadStatus;
+
+    @Column(name = "sha256", length = 64)
+    private String sha256;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -92,11 +99,42 @@ class ExaminationAttachment {
         attachment.attachmentType = attachmentType != null ? attachmentType : AttachmentType.DOCUMENT;
         attachment.primary = isPrimary;
         attachment.description = description;
+        attachment.uploadStatus = AttachmentUploadStatus.READY;
         attachment.createdAt = Instant.now();
+        return attachment;
+    }
+
+    static ExaminationAttachment createPending(UUID id, Examination examination, String deviceId,
+                                                String filename, String contentType, long fileSizeBytes,
+                                                String storageProvider, String storageKey, String sha256,
+                                                boolean isPrimary, Instant createdAt) {
+        var attachment = new ExaminationAttachment();
+        attachment.id = id;
+        attachment.examination = examination;
+        attachment.deviceId = deviceId;
+        attachment.filename = filename;
+        attachment.contentType = contentType;
+        attachment.fileSizeBytes = fileSizeBytes;
+        attachment.storageProvider = storageProvider;
+        attachment.storageKey = storageKey;
+        attachment.attachmentType = AttachmentType.SOURCE_DOCUMENT;
+        attachment.primary = isPrimary;
+        attachment.uploadStatus = AttachmentUploadStatus.PENDING;
+        attachment.sha256 = sha256;
+        attachment.createdAt = createdAt != null ? createdAt : Instant.now();
         return attachment;
     }
 
     boolean isPrimary() {
         return primary;
+    }
+
+    boolean isReady() {
+        return uploadStatus == AttachmentUploadStatus.READY;
+    }
+
+    void markReady(String publicUrl) {
+        this.uploadStatus = AttachmentUploadStatus.READY;
+        this.publicUrl = publicUrl;
     }
 }
