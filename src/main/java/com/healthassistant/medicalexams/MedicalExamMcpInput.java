@@ -147,12 +147,16 @@ final class MedicalExamMcpInput {
         if (isBlank(value)) {
             return ExamSource.MCP_IMPORT;
         }
-        var normalized = value.strip().toUpperCase(Locale.ROOT);
-        return Arrays.stream(ExamSource.values())
-                .filter(s -> s.name().equals(normalized))
-                .findFirst()
+        return parseOptionalSource(value);
+    }
+
+    static ExamSource parseOptionalSource(String value) {
+        if (isBlank(value)) {
+            return null;
+        }
+        return ExamSource.parse(value)
                 .orElseThrow(() -> new MedicalExamValidationException(
-                        "Invalid source '" + normalized + "'. Allowed values: "
+                        "Invalid source '" + value.strip() + "'. Allowed values: "
                                 + String.join(", ", Arrays.stream(ExamSource.values()).map(Enum::name).toList())));
     }
 
@@ -261,5 +265,75 @@ final class MedicalExamMcpInput {
             throw new MedicalExamValidationException("sha256 must be a 64-character hexadecimal string");
         }
         return trimmed.toLowerCase(Locale.ROOT);
+    }
+
+    static String optionalSha256(String field, String value) {
+        if (isBlank(value)) {
+            return null;
+        }
+        var trimmed = value.strip();
+        if (!SHA256_PATTERN.matcher(trimmed).matches()) {
+            throw new MedicalExamValidationException(field + " must be a 64-character hexadecimal string");
+        }
+        return trimmed.toLowerCase(Locale.ROOT);
+    }
+
+    static LocalDate optionalDate(String field, String value) {
+        if (isBlank(value)) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(value.strip());
+        } catch (DateTimeParseException e) {
+            throw new MedicalExamValidationException(
+                    "Invalid " + field + ": expected ISO-8601 date in YYYY-MM-DD format", e);
+        }
+    }
+
+    static int optionalExportLimit(Object value, int defaultLimit, int maxLimit) {
+        if (value == null) {
+            return defaultLimit;
+        }
+        int limit;
+        if (value instanceof Integer i) {
+            limit = i;
+        } else {
+            var text = value.toString().strip();
+            if (text.isEmpty()) {
+                return defaultLimit;
+            }
+            try {
+                limit = Integer.parseInt(text);
+            } catch (NumberFormatException e) {
+                throw new MedicalExamValidationException("limit must be an integer between 1 and " + maxLimit, e);
+            }
+        }
+        if (limit < 1 || limit > maxLimit) {
+            throw new MedicalExamValidationException("limit must be between 1 and " + maxLimit);
+        }
+        return limit;
+    }
+
+    static ExportCursor parseExportCursor(String cursor) {
+        if (isBlank(cursor)) {
+            return null;
+        }
+        var parts = cursor.strip().split("\\|", -1);
+        if (parts.length != 2) {
+            throw new MedicalExamValidationException("Invalid cursor format. Use nextCursor returned by previous exportMedicalData call.");
+        }
+        try {
+            var date = LocalDate.parse(parts[0]);
+            var id = UUID.fromString(parts[1]);
+            return new ExportCursor(date, id);
+        } catch (IllegalArgumentException | DateTimeParseException e) {
+            throw new MedicalExamValidationException("Invalid cursor format. Use nextCursor returned by previous exportMedicalData call.", e);
+        }
+    }
+
+    record ExportCursor(LocalDate date, UUID id) {
+        String encode() {
+            return date.toString() + "|" + id.toString();
+        }
     }
 }

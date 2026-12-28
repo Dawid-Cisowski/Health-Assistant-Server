@@ -146,7 +146,7 @@ class MedicalExamImportService implements MedicalExamImportFacade {
             MedicalExamImportDraft.ExtractedData sharedData,
             LocalDate examDate, Instant performedAt) {
 
-        var importSource = Optional.ofNullable(sharedData.importSource()).orElse(ExamSource.AI_IMPORT.name());
+        var importSource = Optional.ofNullable(sharedData.importSource()).orElse(ExamSource.UI_AI_PARSE.name());
         var createRequest = new CreateExaminationRequest(
                 section.examTypeCode(),
                 section.title() != null ? section.title() : "Badanie medyczne",

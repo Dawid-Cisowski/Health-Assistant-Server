@@ -37,6 +37,7 @@ class MedicalExamsMcpConfiguration {
                     MedicalExamMcpTools.ToolError.class,
                     MedicalExamMcpTools.ResultItem.class,
                     MedicalExamMcpService.RecordMedicalExamResponse.class,
+                    MedicalExamMcpService.MedicalDataExportResponse.class,
                     MedicalExamMcpService.RequestAttachmentUploadResponse.class,
                     MedicalExamMcpService.ConfirmAttachmentUploadResponse.class,
                     MedicalExamMcpService.DeleteMedicalExamResponse.class);

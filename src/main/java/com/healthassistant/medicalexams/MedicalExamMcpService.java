@@ -11,6 +11,9 @@ import com.healthassistant.medicalexams.api.dto.UpdateExaminationRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -24,15 +27,21 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 @Service
 @Slf4j
 class MedicalExamMcpService {
+
+    static final int DEFAULT_EXPORT_LIMIT = 25;
+    static final int MAX_EXPORT_LIMIT = 100;
 
     private static final ZoneId WARSAW = ZoneId.of("Europe/Warsaw");
     private static final String DESCRIPTIVE_WITH_IMAGES = "DESCRIPTIVE_WITH_IMAGES";
@@ -41,6 +50,7 @@ class MedicalExamMcpService {
     private final ExaminationRepository examinationRepository;
     private final ExaminationAttachmentRepository attachmentRepository;
     private final ExamTypeDefinitionRepository examTypeRepository;
+    private final MarkerDefinitionRepository markerDefinitionRepository;
     private final FileStorageService fileStorageService;
     private final MedicalExamsService medicalExamsService;
     private final MedicalExamsFacade medicalExamsFacade;
@@ -53,13 +63,14 @@ class MedicalExamMcpService {
     MedicalExamMcpService(ExaminationRepository examinationRepository,
                           ExaminationAttachmentRepository attachmentRepository,
                           ExamTypeDefinitionRepository examTypeRepository,
+                          MarkerDefinitionRepository markerDefinitionRepository,
                           FileStorageService fileStorageService,
                           MedicalExamsService medicalExamsService,
                           MedicalExamsFacade medicalExamsFacade,
                           Optional<HealthPillarAiService> healthPillarAiService,
                           PlatformTransactionManager transactionManager) {
-        this(examinationRepository, attachmentRepository, examTypeRepository, fileStorageService,
-                medicalExamsService, medicalExamsFacade, healthPillarAiService,
+        this(examinationRepository, attachmentRepository, examTypeRepository, markerDefinitionRepository,
+                fileStorageService, medicalExamsService, medicalExamsFacade, healthPillarAiService,
                 createTemplate(transactionManager, false),
                 createTemplate(transactionManager, true),
                 Clock.system(WARSAW));
@@ -68,6 +79,7 @@ class MedicalExamMcpService {
     MedicalExamMcpService(ExaminationRepository examinationRepository,
                           ExaminationAttachmentRepository attachmentRepository,
                           ExamTypeDefinitionRepository examTypeRepository,
+                          MarkerDefinitionRepository markerDefinitionRepository,
                           FileStorageService fileStorageService,
                           MedicalExamsService medicalExamsService,
                           MedicalExamsFacade medicalExamsFacade,
@@ -78,6 +90,7 @@ class MedicalExamMcpService {
         this.examinationRepository = examinationRepository;
         this.attachmentRepository = attachmentRepository;
         this.examTypeRepository = examTypeRepository;
+        this.markerDefinitionRepository = markerDefinitionRepository;
         this.fileStorageService = fileStorageService;
         this.medicalExamsService = medicalExamsService;
         this.medicalExamsFacade = medicalExamsFacade;
@@ -105,7 +118,7 @@ class MedicalExamMcpService {
         } catch (DataIntegrityViolationException e) {
             return inTransaction(readTx, () -> examinationRepository
                     .findByDeviceIdAndExternalIdWithDetails(deviceId, parsed.externalId())
-                    .map(existing -> toRecordResponse(existing, false))
+                    .map(existing -> toRecordResponse(existing, false, null))
                     .orElseThrow(() -> e));
         }
     }
@@ -116,10 +129,12 @@ class MedicalExamMcpService {
             var exam = existing.get();
             log.info("MCP recordMedicalExam idempotent hit: examId={}, examTypeCode={}, resultCount={}",
                     exam.getId(), exam.getExamType().getCode(), exam.getResultCount());
-            return toRecordResponse(exam, false);
+            return toRecordResponse(exam, false, null);
         }
 
         var examType = resolveExamType(parsed.examTypeCode());
+        var possibleDuplicateOf = detectSoftDuplicate(deviceId, examType.getCode(), parsed.date(), parsed.results());
+
         boolean hasReportText = parsed.reportText() != null && !parsed.reportText().isBlank();
         boolean hasNumericResults = parsed.results().stream().anyMatch(r -> r.valueNumeric() != null);
         String displayType = (hasReportText && !hasNumericResults)
@@ -139,31 +154,15 @@ class MedicalExamMcpService {
                 parsed.reportText(),
                 parsed.conclusions(),
                 parsed.source(),
-                displayType
+                displayType,
+                parsed.sourceFileSha256(),
+                Instant.now(clock),
+                parsed.importedBy()
         );
 
         int sortOrder = 1;
         for (var entry : parsed.results()) {
-            var labResult = LabResult.create(
-                    exam,
-                    deviceId,
-                    entry.markerCode(),
-                    entry.markerName(),
-                    null,
-                    entry.valueNumeric(),
-                    entry.unit(),
-                    entry.refRangeLow(),
-                    entry.refRangeHigh(),
-                    entry.refRangeText(),
-                    null,
-                    null,
-                    entry.valueText(),
-                    sortOrder++
-            );
-            medicalExamsService.enrichWithMarkerDefinition(labResult);
-            if (entry.explicitFlag() != null) {
-                labResult.overrideFlag(entry.explicitFlag());
-            }
+            var labResult = buildValidatedLabResult(exam, deviceId, entry, sortOrder++);
             exam.addResult(labResult);
         }
 
@@ -173,9 +172,170 @@ class MedicalExamMcpService {
 
         examinationRepository.saveAndFlush(exam);
         healthPillarAiService.ifPresent(svc -> svc.invalidateForDevice(deviceId, Instant.now(clock)));
-        log.info("MCP recordMedicalExam created: examId={}, examTypeCode={}, resultCount={}",
-                exam.getId(), examType.getCode(), exam.getResultCount());
-        return toRecordResponse(exam, true);
+        log.info("MCP recordMedicalExam created: examId={}, examTypeCode={}, resultCount={}, possibleDuplicate={}",
+                exam.getId(), examType.getCode(), exam.getResultCount(), possibleDuplicateOf != null);
+        return toRecordResponse(exam, true, possibleDuplicateOf);
+    }
+
+    private LabResult buildValidatedLabResult(Examination exam, String deviceId,
+                                              ParsedResultEntry entry, int sortOrder) {
+        var markerDefOpt = markerDefinitionRepository.findByCode(entry.markerCode());
+        if (markerDefOpt.isEmpty()) {
+            MarkerUnitValidator.validateCustomMarkerCode(entry.markerCode());
+            var customResult = LabResult.create(
+                    exam, deviceId, entry.markerCode(), entry.markerName(), null,
+                    entry.valueNumeric(), entry.unit(),
+                    entry.refRangeLow(), entry.refRangeHigh(), entry.refRangeText(),
+                    null, null, entry.valueText(), sortOrder);
+            if (entry.explicitFlag() != null) {
+                customResult.overrideFlag(entry.explicitFlag());
+            }
+            return customResult;
+        }
+
+        var markerDef = markerDefOpt.get();
+        var unitResolution = MarkerUnitValidator.resolveUnit(markerDef, entry.unit(), entry.valueNumeric());
+
+        var labResult = LabResult.create(
+                exam, deviceId, entry.markerCode(), entry.markerName(), null,
+                entry.valueNumeric(), unitResolution.originalUnit(),
+                entry.refRangeLow(), entry.refRangeHigh(), entry.refRangeText(),
+                null, null, entry.valueText(), sortOrder);
+
+        if (markerDef.getCategory() != null) {
+            labResult.normalizeCategory(markerDef.getCategory());
+        }
+        labResult.populateDefaultRanges(
+                markerDef.getRefRangeLowDefault(),
+                markerDef.getRefRangeHighDefault(),
+                markerDef.getRefRangeWarningHighDefault());
+
+        if (unitResolution.conversionApplied() && unitResolution.conversionFactor() != null) {
+            labResult.applyUnitConversion(unitResolution.conversionFactor(), unitResolution.canonicalUnit());
+        } else if (unitResolution.canonicalUnit() != null) {
+            labResult.normalizeCanonicalUnit(unitResolution.canonicalUnit(), unitResolution.originalUnit());
+        }
+
+        MarkerUnitValidator.validatePlausibility(markerDef, labResult.getValueNumeric());
+
+        if (entry.explicitFlag() != null) {
+            labResult.overrideFlag(entry.explicitFlag());
+        }
+        return labResult;
+    }
+
+    private UUID detectSoftDuplicate(String deviceId, String examTypeCode, LocalDate date,
+                                     List<ParsedResultEntry> results) {
+        var candidates = examinationRepository.findAllByDeviceIdAndExamTypeCodeAndDateWithResults(
+                deviceId, examTypeCode, date);
+        if (candidates.isEmpty()) {
+            return null;
+        }
+        Set<String> incomingMarkers = results.stream()
+                .map(ParsedResultEntry::markerCode)
+                .collect(Collectors.toSet());
+
+        return candidates.stream()
+                .filter(candidate -> {
+                    Set<String> existingMarkers = candidate.getResults().stream()
+                            .map(LabResult::getMarkerCode)
+                            .collect(Collectors.toSet());
+                    return existingMarkers.equals(incomingMarkers);
+                })
+                .map(Examination::getId)
+                .findFirst()
+                .orElse(null);
+    }
+
+    @Transactional(readOnly = true)
+    MedicalDataExportResponse exportMedicalData(String deviceId, ExportInput input) {
+        var fromDate = input != null ? MedicalExamMcpInput.optionalDate("fromDate", input.fromDate()) : null;
+        var toDate = input != null ? MedicalExamMcpInput.optionalDate("toDate", input.toDate()) : null;
+        if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
+            throw new MedicalExamValidationException("fromDate cannot be after toDate");
+        }
+        var source = input != null ? MedicalExamMcpInput.parseOptionalSource(input.source()) : null;
+        var examType = input != null ? MedicalExamMcpInput.optionalText(
+                "examType", input.examType(), MedicalExamMcpInput.MAX_MARKER_CODE_LENGTH) : null;
+        if (examType != null) {
+            examType = examType.toUpperCase(Locale.ROOT);
+        }
+        var cursor = input != null ? MedicalExamMcpInput.parseExportCursor(input.cursor()) : null;
+        var limit = input != null
+                ? MedicalExamMcpInput.optionalExportLimit(input.limit(), DEFAULT_EXPORT_LIMIT, MAX_EXPORT_LIMIT)
+                : DEFAULT_EXPORT_LIMIT;
+
+        Specification<Examination> baseSpec = buildExportSpec(deviceId, fromDate, toDate, source, examType, null);
+        long totalMatching = examinationRepository.count(baseSpec);
+
+        Specification<Examination> pageSpec = cursor == null
+                ? baseSpec
+                : buildExportSpec(deviceId, fromDate, toDate, source, examType, cursor);
+
+        var page = examinationRepository.findAll(
+                pageSpec,
+                PageRequest.of(0, limit + 1, Sort.by(Sort.Direction.DESC, "date", "id")));
+        var content = page.getContent();
+        boolean hasMore = content.size() > limit;
+        var pageItems = hasMore ? content.subList(0, limit) : content;
+
+        List<ExaminationDetailResponse> examinations;
+        String nextCursor = null;
+        if (pageItems.isEmpty()) {
+            examinations = List.of();
+        } else {
+            var ids = pageItems.stream().map(Examination::getId).toList();
+            var loaded = examinationRepository.findAllByIdInWithDetails(ids);
+            examinations = loaded.stream()
+                    .map(exam -> medicalExamsService.toDetailResponse(exam).withRedactedAiConclusions())
+                    .toList();
+            if (hasMore) {
+                var last = pageItems.getLast();
+                nextCursor = new MedicalExamMcpInput.ExportCursor(last.getDate(), last.getId()).encode();
+            }
+        }
+
+        log.info("MCP exportMedicalData: count={}, totalMatching={}, hasMore={}",
+                examinations.size(), totalMatching, hasMore);
+        return new MedicalDataExportResponse(
+                Instant.now(clock),
+                examinations.size(),
+                totalMatching,
+                hasMore,
+                nextCursor,
+                examinations
+        );
+    }
+
+    private static Specification<Examination> buildExportSpec(String deviceId, LocalDate fromDate, LocalDate toDate,
+                                                              ExamSource source, String examType,
+                                                              MedicalExamMcpInput.ExportCursor cursor) {
+        return (root, query, cb) -> {
+            var predicates = new ArrayList<jakarta.persistence.criteria.Predicate>();
+            predicates.add(cb.equal(root.get("deviceId"), deviceId));
+            if (fromDate != null) {
+                predicates.add(cb.greaterThanOrEqualTo(root.get("date"), fromDate));
+            }
+            if (toDate != null) {
+                predicates.add(cb.lessThanOrEqualTo(root.get("date"), toDate));
+            }
+            if (source != null) {
+                predicates.add(cb.equal(root.get("source"), source));
+            }
+            if (examType != null) {
+                predicates.add(cb.equal(root.get("examType").get("code"), examType));
+            }
+            if (cursor != null) {
+                predicates.add(cb.or(
+                        cb.lessThan(root.get("date"), cursor.date()),
+                        cb.and(
+                                cb.equal(root.get("date"), cursor.date()),
+                                cb.lessThan(root.get("id"), cursor.id())
+                        )
+                ));
+            }
+            return cb.and(predicates.toArray(new jakarta.persistence.criteria.Predicate[0]));
+        };
     }
 
     @Transactional
@@ -262,7 +422,8 @@ class MedicalExamMcpService {
         var attachment = attachmentRepository.findByIdAndDeviceId(attachmentId, deviceId)
                 .orElseThrow(() -> new AttachmentNotFoundException(attachmentId));
 
-        var examId = attachment.getExamination().getId();
+        var exam = attachment.getExamination();
+        var examId = exam.getId();
         if (attachment.isReady()) {
             var publicUrl = medicalExamsService.resolveAttachmentPublicUrl(attachment);
             log.info("MCP confirmMedicalExamAttachmentUpload already ready: examId={}, attachmentId={}",
@@ -300,6 +461,9 @@ class MedicalExamMcpService {
 
         var downloadUrl = fileStorageService.generateDownloadUrl(attachment.getStorageKey());
         attachment.markReady(downloadUrl);
+        if (attachment.isPrimary()) {
+            exam.setSourceFileSha256IfAbsent(attachment.getSha256());
+        }
         attachmentRepository.save(attachment);
 
         log.info("MCP confirmMedicalExamAttachmentUpload confirmed: examId={}, attachmentId={}", examId, attachmentId);
@@ -359,7 +523,7 @@ class MedicalExamMcpService {
                 notes, summary, reportText, conclusions, recommendations);
         var updated = medicalExamsFacade.updateExamination(deviceId, examId, request);
         log.info("MCP updateMedicalExam updated: examId={}", examId);
-        return updated;
+        return updated.withRedactedAiConclusions();
     }
 
     private ExamTypeDefinition resolveExamType(String examTypeCode) {
@@ -399,11 +563,14 @@ class MedicalExamMcpService {
         var notes = MedicalExamMcpInput.optionalLongText(
                 "notes", input.notes(), MedicalExamMcpInput.MAX_REPORT_TEXT_LENGTH);
         var source = MedicalExamMcpInput.parseSource(input.source());
+        var sourceFileSha256 = MedicalExamMcpInput.optionalSha256("sourceFileSha256", input.sourceFileSha256());
+        var importedBy = MedicalExamMcpInput.optionalText("importedBy", input.importedBy(), 100);
 
         var parsedResults = parseResults(input.results());
         return new ParsedRecordInput(
                 externalId, examTypeCode, title, date, laboratory, orderingDoctor,
-                specialties, reportText, conclusions, notes, source, parsedResults);
+                specialties, reportText, conclusions, notes, source,
+                sourceFileSha256, importedBy, parsedResults);
     }
 
     private List<ParsedResultEntry> parseResults(List<ResultInput> results) {
@@ -436,9 +603,9 @@ class MedicalExamMcpService {
             var unit = MedicalExamMcpInput.optionalText(prefix + "unit", item.unit(), MedicalExamMcpInput.MAX_UNIT_LENGTH);
             var refLow = MedicalExamMcpInput.optionalDecimal(prefix + "refRangeLow", item.refRangeLow());
             var refHigh = MedicalExamMcpInput.optionalDecimal(prefix + "refRangeHigh", item.refRangeHigh());
-            if (refLow != null && refHigh != null && refLow.compareTo(refHigh) > 0) {
+            if (refLow != null && refHigh != null && refLow.compareTo(refHigh) >= 0) {
                 throw new MedicalExamValidationException(
-                        "results[" + i + "].refRangeLow cannot be greater than refRangeHigh");
+                        "results[" + i + "].refRangeLow must be strictly less than refRangeHigh");
             }
             var refRangeText = MedicalExamMcpInput.optionalText(
                     prefix + "refRangeText", item.refRangeText(), MedicalExamMcpInput.MAX_SHORT_TEXT_LENGTH);
@@ -449,8 +616,8 @@ class MedicalExamMcpService {
         return List.copyOf(parsed);
     }
 
-    private RecordMedicalExamResponse toRecordResponse(Examination exam, boolean created) {
-        var detail = medicalExamsService.toDetailResponse(exam);
+    private RecordMedicalExamResponse toRecordResponse(Examination exam, boolean created, UUID possibleDuplicateOf) {
+        var detail = medicalExamsService.toDetailResponse(exam).withRedactedAiConclusions();
         return new RecordMedicalExamResponse(
                 detail.id(),
                 detail.examTypeCode(),
@@ -467,14 +634,20 @@ class MedicalExamMcpService {
                 detail.summary(),
                 detail.reportText(),
                 detail.conclusions(),
+                detail.conclusionsSource(),
                 detail.recommendations(),
                 detail.source(),
+                detail.externalId(),
+                detail.sourceFileSha256(),
+                detail.importedAt(),
+                detail.importedBy(),
                 detail.results(),
                 detail.attachments(),
                 detail.linkedExaminations(),
                 exam.getResultCount(),
                 exam.getAbnormalCount(),
                 created,
+                possibleDuplicateOf,
                 detail.createdAt(),
                 detail.updatedAt()
         );
@@ -499,12 +672,14 @@ class MedicalExamMcpService {
             String conclusions,
             String notes,
             String source,
+            String sourceFileSha256,
+            String importedBy,
             List<ResultInput> results
     ) {
         @SuppressWarnings("PMD.UnusedAssignment")
         RecordExamInput {
-            specialties = specialties == null ? null : java.util.Collections.unmodifiableList(new ArrayList<>(specialties));
-            results = results == null ? null : java.util.Collections.unmodifiableList(new ArrayList<>(results));
+            specialties = specialties == null ? null : Collections.unmodifiableList(new ArrayList<>(specialties));
+            results = results == null ? null : Collections.unmodifiableList(new ArrayList<>(results));
         }
     }
 
@@ -518,6 +693,16 @@ class MedicalExamMcpService {
             Object refRangeHigh,
             String refRangeText,
             String flag
+    ) {
+    }
+
+    record ExportInput(
+            String fromDate,
+            String toDate,
+            String source,
+            String examType,
+            String cursor,
+            Object limit
     ) {
     }
 
@@ -557,6 +742,8 @@ class MedicalExamMcpService {
             String conclusions,
             String notes,
             ExamSource source,
+            String sourceFileSha256,
+            String importedBy,
             List<ParsedResultEntry> results
     ) {
     }
@@ -590,14 +777,20 @@ class MedicalExamMcpService {
             String summary,
             String reportText,
             String conclusions,
+            String conclusionsSource,
             String recommendations,
             String source,
+            String externalId,
+            String sourceFileSha256,
+            Instant importedAt,
+            String importedBy,
             List<LabResultResponse> results,
             List<ExaminationAttachmentResponse> attachments,
             List<LinkedExaminationResponse> linkedExaminations,
             int resultCount,
             int abnormalCount,
             boolean created,
+            UUID possibleDuplicateOf,
             Instant createdAt,
             Instant updatedAt
     ) {
@@ -607,6 +800,20 @@ class MedicalExamMcpService {
             results = results == null ? List.of() : List.copyOf(results);
             attachments = attachments == null ? List.of() : List.copyOf(attachments);
             linkedExaminations = linkedExaminations == null ? List.of() : List.copyOf(linkedExaminations);
+        }
+    }
+
+    record MedicalDataExportResponse(
+            Instant exportedAt,
+            int count,
+            long totalMatching,
+            boolean hasMore,
+            String nextCursor,
+            List<ExaminationDetailResponse> examinations
+    ) {
+        @SuppressWarnings("PMD.UnusedAssignment")
+        MedicalDataExportResponse {
+            examinations = examinations == null ? List.of() : List.copyOf(examinations);
         }
     }
 

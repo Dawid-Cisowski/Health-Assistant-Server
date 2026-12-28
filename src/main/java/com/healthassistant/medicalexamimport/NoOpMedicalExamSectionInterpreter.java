@@ -1,13 +1,13 @@
 package com.healthassistant.medicalexamimport;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 import java.util.Collections;
 import java.util.List;
 
 @Service
-@ConditionalOnMissingBean(MedicalExamSectionInterpreter.class)
+@ConditionalOnProperty(name = "app.medicalexams.ai-interpretation.enabled", havingValue = "false", matchIfMissing = true)
 class NoOpMedicalExamSectionInterpreter implements MedicalExamSectionInterpreter {
 
     @Override

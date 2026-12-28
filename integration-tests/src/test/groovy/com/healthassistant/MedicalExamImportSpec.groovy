@@ -376,7 +376,7 @@ class MedicalExamImportSpec extends BaseIntegrationSpec {
         exam.id != null
         exam.examTypeCode == "MORPHOLOGY"
         exam.title == "Morfologia krwi - Diagnostyka"
-        exam.source == "AI_IMPORT"
+        exam.source == "UI_AI_PARSE"
         (exam.results as List).size() == 3
     }
 
@@ -402,8 +402,8 @@ class MedicalExamImportSpec extends BaseIntegrationSpec {
         def urineExam = exams.find { it.examTypeCode == "URINE" }
         morphExam != null
         urineExam != null
-        morphExam.source == "AI_IMPORT"
-        urineExam.source == "AI_IMPORT"
+        morphExam.source == "UI_AI_PARSE"
+        urineExam.source == "UI_AI_PARSE"
         (morphExam.results as List).size() == 1
         (urineExam.results as List).size() == 1
 
@@ -485,7 +485,7 @@ class MedicalExamImportSpec extends BaseIntegrationSpec {
         def detailResponse = authenticatedGetRequest(DEVICE_ID, TEST_SECRET_BASE64, detailPath)
                 .get(detailPath)
         detailResponse.statusCode() == 200
-        detailResponse.jsonPath().getString("source") == "AI_IMPORT"
+        detailResponse.jsonPath().getString("source") == "UI_AI_PARSE"
         detailResponse.jsonPath().getList("results").size() == 3
     }
 }

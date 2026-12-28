@@ -21,12 +21,29 @@ public record ExaminationDetailResponse(
         String summary,
         String reportText,
         String conclusions,
+        String conclusionsSource,
         String recommendations,
         String source,
+        String externalId,
+        String sourceFileSha256,
+        Instant importedAt,
+        String importedBy,
         List<LabResultResponse> results,
         List<ExaminationAttachmentResponse> attachments,
         List<LinkedExaminationResponse> linkedExaminations,
         Instant createdAt,
         Instant updatedAt
 ) {
+    public ExaminationDetailResponse withRedactedAiConclusions() {
+        if (!"AI_GENERATED".equals(conclusionsSource)) {
+            return this;
+        }
+        return new ExaminationDetailResponse(
+                id, examTypeCode, title, date, status, displayType, specialties,
+                performedAt, resultsReceivedAt, laboratory, orderingDoctor, notes,
+                null, reportText, null, conclusionsSource, recommendations,
+                source, externalId, sourceFileSha256, importedAt, importedBy,
+                results, attachments, linkedExaminations, createdAt, updatedAt
+        );
+    }
 }

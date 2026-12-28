@@ -1,6 +1,7 @@
 package com.healthassistant.medicalexams;
 
 import com.healthassistant.config.AppProperties;
+import com.healthassistant.medicalexams.MedicalExamMcpService.ExportInput;
 import com.healthassistant.medicalexams.MedicalExamMcpService.RecordExamInput;
 import com.healthassistant.medicalexams.MedicalExamMcpService.RequestAttachmentUploadInput;
 import com.healthassistant.medicalexams.MedicalExamMcpService.ResultInput;
@@ -16,9 +17,9 @@ import java.util.List;
 import java.util.function.Supplier;
 
 /**
- * MCP write surface for the medical examinations module.
- * All tool names intentionally start with non-read prefixes (record/request/confirm/delete/update)
- * so McpReadOnlyPolicy automatically blocks them for read-only API keys.
+ * MCP surface for medical examination imports, attachment uploads, updates, deletions, and raw data exports.
+ * Write tool names start with non-read prefixes (record/request/confirm/delete/update) so McpReadOnlyPolicy blocks
+ * them for read-only API keys, while exportMedicalData uses the read-only export prefix.
  */
 @Component
 @Slf4j
@@ -36,8 +37,11 @@ class MedicalExamMcpTools {
 
     @Tool(name = "recordMedicalExam",
           description = "Creates a medical examination with optional lab results in a single idempotent call. "
-                  + "Repeating the call with the same externalId returns the existing examination with created=false "
-                  + "without creating duplicates. Call getAvailableExamTypes first to verify valid examTypeCode values. "
+                  + "Repeating the call with the same externalId returns the existing examination with created=false. "
+                  + "Validates marker units against the marker dictionary, converts to canonical units while preserving "
+                  + "originalValueNumeric/originalUnit/conversionApplied, enforces physiological plausibility bounds, "
+                  + "and warns via possibleDuplicateOf when an exam with the same examTypeCode, date, and marker set already exists. "
+                  + "Custom markers not in the dictionary must use the OTHER_<name> prefix. "
                   + "Max 200 results per call and max 100,000 characters in reportText.")
     Object recordMedicalExam(
             @ToolParam(description = "Required unique client idempotency key, e.g. SHA-256 hash of the source file")
@@ -60,8 +64,12 @@ class MedicalExamMcpTools {
             String conclusions,
             @ToolParam(required = false, description = "Optional additional notes")
             String notes,
-            @ToolParam(required = false, description = "Optional source enum (default MCP_IMPORT)")
+            @ToolParam(required = false, description = "Optional source: MCP_IMPORT (default), UI_AI_PARSE, MANUAL, DEVICE_SYNC, LAB_XML, UNKNOWN")
             String source,
+            @ToolParam(required = false, description = "Optional 64-char hex SHA-256 of the source file for provenance")
+            String sourceFileSha256,
+            @ToolParam(required = false, description = "Optional actor/client identifier recording the exam (default 'mcp')")
+            String importedBy,
             @ToolParam(required = false, description = "Optional list of lab results, max 200 items")
             List<ResultItem> results,
             ToolContext toolContext) {
@@ -71,8 +79,33 @@ class MedicalExamMcpTools {
                 .toList();
         var input = new RecordExamInput(
                 externalId, examTypeCode, title, date, laboratory, orderingDoctor,
-                specialties, reportText, conclusions, notes, source, mappedResults);
+                specialties, reportText, conclusions, notes, source,
+                sourceFileSha256, importedBy, mappedResults);
         return run("recordMedicalExam", () -> mcpService.recordExam(deviceId, input));
+    }
+
+    @Tool(name = "exportMedicalData",
+          description = "Exports full raw medical examinations with all lab results, provenance, and attachments "
+                  + "paginated by date (newest first) without truncating exam data. "
+                  + "Use nextCursor from the response to fetch subsequent pages. "
+                  + "Legacy AI-generated conclusions are redacted (conclusions=null, conclusionsSource='AI_GENERATED').")
+    Object exportMedicalData(
+            @ToolParam(required = false, description = "Optional start date inclusive (YYYY-MM-DD)")
+            String fromDate,
+            @ToolParam(required = false, description = "Optional end date inclusive (YYYY-MM-DD)")
+            String toDate,
+            @ToolParam(required = false, description = "Optional source filter: MCP_IMPORT, UI_AI_PARSE, MANUAL, DEVICE_SYNC, LAB_XML, UNKNOWN")
+            String source,
+            @ToolParam(required = false, description = "Optional examTypeCode filter, e.g. MORPHOLOGY")
+            String examType,
+            @ToolParam(required = false, description = "Optional pagination cursor from previous response's nextCursor")
+            String cursor,
+            @ToolParam(required = false, description = "Optional page size (1-100, default 25)")
+            Object limit,
+            ToolContext toolContext) {
+        var deviceId = resolveDeviceId(toolContext);
+        var input = new ExportInput(fromDate, toDate, source, examType, cursor, limit);
+        return run("exportMedicalData", () -> mcpService.exportMedicalData(deviceId, input));
     }
 
     @Tool(name = "requestMedicalExamAttachmentUpload",

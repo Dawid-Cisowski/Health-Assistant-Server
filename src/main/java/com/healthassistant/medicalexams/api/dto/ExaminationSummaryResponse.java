@@ -14,6 +14,7 @@ public record ExaminationSummaryResponse(
         String displayType,
         List<String> specialties,
         String laboratory,
+        String source,
         int resultCount,
         int abnormalCount,
         boolean hasPrimaryAttachment,

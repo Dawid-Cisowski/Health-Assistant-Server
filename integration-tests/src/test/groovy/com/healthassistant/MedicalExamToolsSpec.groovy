@@ -49,7 +49,7 @@ class MedicalExamToolsSpec extends BaseIntegrationSpec {
         ))
 
         when: "calling getMedicalExams with no filters"
-        def result = healthTools.getMedicalExams(null, null, null, null, null, null, createToolContext())
+        def result = healthTools.getMedicalExams(null, null, null, null, null, null, null, createToolContext())
 
         then: "result is a non-empty list"
         !isToolError(result)
@@ -67,7 +67,7 @@ class MedicalExamToolsSpec extends BaseIntegrationSpec {
         when: "calling getMedicalExams with valid date range"
         def startDate = LocalDate.now().minusDays(7).toString()
         def endDate = LocalDate.now().toString()
-        def result = healthTools.getMedicalExams(null, null, startDate, endDate, null, null, createToolContext())
+        def result = healthTools.getMedicalExams(null, null, startDate, endDate, null, null, null, createToolContext())
 
         then: "result is a list with at least one exam"
         !isToolError(result)
@@ -77,16 +77,38 @@ class MedicalExamToolsSpec extends BaseIntegrationSpec {
 
     def "getMedicalExams with abnormalOnly filter should return list"() {
         when: "calling getMedicalExams with abnormalOnly=true"
-        def result = healthTools.getMedicalExams(null, null, null, null, null, "true", createToolContext())
+        def result = healthTools.getMedicalExams(null, null, null, null, null, "true", null, createToolContext())
 
         then: "result is a list (may be empty)"
         !isToolError(result)
         result instanceof List
     }
 
+    def "getMedicalExams with source filter should return only matching source exams"() {
+        given: "examinations from MANUAL and MCP_IMPORT sources"
+        medicalExamsFacade.createExamination(DEVICE_ID, new CreateExaminationRequest(
+                "MORPHOLOGY", "Manual exam", LocalDate.now().minusDays(2),
+                null, null, null, null, null, null, null, null, "MANUAL"
+        ))
+        medicalExamsFacade.createExamination(DEVICE_ID, new CreateExaminationRequest(
+                "MORPHOLOGY", "MCP exam", LocalDate.now().minusDays(1),
+                null, null, null, null, null, null, null, null, "MCP_IMPORT"
+        ))
+
+        when: "filtering by source=MCP_IMPORT"
+        def result = healthTools.getMedicalExams(null, null, null, null, null, null, "MCP_IMPORT", createToolContext())
+
+        then:
+        !isToolError(result)
+        result instanceof List
+        result.size() == 1
+        result[0].title() == "MCP exam"
+        result[0].source() == "MCP_IMPORT"
+    }
+
     def "getMedicalExams with invalid startDate should return ToolError"() {
         when: "calling getMedicalExams with invalid date"
-        def result = healthTools.getMedicalExams(null, null, "not-a-date", null, null, null, createToolContext())
+        def result = healthTools.getMedicalExams(null, null, "not-a-date", null, null, null, null, createToolContext())
 
         then: "result is a ToolError"
         isToolError(result)
@@ -95,7 +117,7 @@ class MedicalExamToolsSpec extends BaseIntegrationSpec {
 
     def "getMedicalExams with invalid endDate should return ToolError"() {
         when: "calling getMedicalExams with invalid end date"
-        def result = healthTools.getMedicalExams(null, null, null, "bad-date", null, null, createToolContext())
+        def result = healthTools.getMedicalExams(null, null, null, "bad-date", null, null, null, createToolContext())
 
         then: "result is a ToolError"
         isToolError(result)

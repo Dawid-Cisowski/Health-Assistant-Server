@@ -13,7 +13,7 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
-@ConditionalOnProperty(name = "app.assistant.enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(name = "app.medicalexams.ai-interpretation.enabled", havingValue = "true", matchIfMissing = false)
 @RequiredArgsConstructor
 @Slf4j
 class AiMedicalExamSectionInterpreter implements MedicalExamSectionInterpreter {

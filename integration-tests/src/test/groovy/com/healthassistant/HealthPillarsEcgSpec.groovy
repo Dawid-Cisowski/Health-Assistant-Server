@@ -89,9 +89,9 @@ class HealthPillarsEcgSpec extends BaseIntegrationSpec {
         rhythmMarker.valueNumeric == null
     }
 
-    // ===================== Scenario 4: ECG_AVG_HR 70 bpm → NORMAL, score=100 =====================
+    // ===================== Scenario 4: ECG_AVG_HR 70 bpm → NORMAL, score=null =====================
 
-    def "should return ECG_AVG_HR with NORMAL flag and score 100 for 70 bpm (within 60-100 default range)"() {
+    def "should return ECG_AVG_HR with NORMAL flag and null score for 70 bpm (within 60-100 default range)"() {
         given: "ECG exam with ECG_AVG_HR at 70 bpm — within default range 60-100"
         def examId = createEcgExam(DEVICE_ID, SECRET, LocalDate.now())
         addEcgAvgHrResult(DEVICE_ID, SECRET, examId, 70.0)
@@ -105,14 +105,14 @@ class HealthPillarsEcgSpec extends BaseIntegrationSpec {
         then: "response status is 200"
         response.statusCode() == 200
 
-        and: "ECG_AVG_HR marker has NORMAL flag and score 100"
+        and: "ECG_AVG_HR marker has NORMAL flag and null score"
         def sections = response.body().jsonPath().getList("sections")
         def ecgSection = sections.find { it.sectionCode == "ECG_SMARTWATCH" }
         ecgSection != null
         def hrMarker = ecgSection.markers.find { it.markerCode == "ECG_AVG_HR" }
         hrMarker != null
         hrMarker.flag == "NORMAL"
-        hrMarker.score == 100
+        hrMarker.score == null
         (hrMarker.valueNumeric as BigDecimal) == 70.0
 
         and: "reference ranges come from marker_definitions defaults (60-100)"
@@ -122,7 +122,7 @@ class HealthPillarsEcgSpec extends BaseIntegrationSpec {
 
     // ===================== Scenario 5: ECG_AVG_HR HIGH (above range) =====================
 
-    def "should return ECG_AVG_HR with HIGH flag and score 50 for 120 bpm (above default range 60-100)"() {
+    def "should return ECG_AVG_HR with HIGH flag and null score for 120 bpm (above default range 60-100)"() {
         given: "ECG exam with ECG_AVG_HR at 120 bpm — above default range"
         def examId = createEcgExam(DEVICE_ID, SECRET, LocalDate.now())
         addEcgAvgHrResult(DEVICE_ID, SECRET, examId, 120.0)
@@ -136,19 +136,19 @@ class HealthPillarsEcgSpec extends BaseIntegrationSpec {
         then: "response status is 200"
         response.statusCode() == 200
 
-        and: "ECG_AVG_HR marker has HIGH flag and score 50"
+        and: "ECG_AVG_HR marker has HIGH flag and null score"
         def sections = response.body().jsonPath().getList("sections")
         def ecgSection = sections.find { it.sectionCode == "ECG_SMARTWATCH" }
         ecgSection != null
         def hrMarker = ecgSection.markers.find { it.markerCode == "ECG_AVG_HR" }
         hrMarker != null
         hrMarker.flag == "HIGH"
-        hrMarker.score == 50
+        hrMarker.score == null
     }
 
     // ===================== Scenario 6: ECG_AVG_HR LOW (below range) =====================
 
-    def "should return ECG_AVG_HR with LOW flag and score 50 for 45 bpm (below default range 60-100)"() {
+    def "should return ECG_AVG_HR with LOW flag and null score for 45 bpm (below default range 60-100)"() {
         given: "ECG exam with ECG_AVG_HR at 45 bpm — below default range"
         def examId = createEcgExam(DEVICE_ID, SECRET, LocalDate.now())
         addEcgAvgHrResult(DEVICE_ID, SECRET, examId, 45.0)
@@ -162,14 +162,14 @@ class HealthPillarsEcgSpec extends BaseIntegrationSpec {
         then: "response status is 200"
         response.statusCode() == 200
 
-        and: "ECG_AVG_HR marker has LOW flag and score 50"
+        and: "ECG_AVG_HR marker has LOW flag and null score"
         def sections = response.body().jsonPath().getList("sections")
         def ecgSection = sections.find { it.sectionCode == "ECG_SMARTWATCH" }
         ecgSection != null
         def hrMarker = ecgSection.markers.find { it.markerCode == "ECG_AVG_HR" }
         hrMarker != null
         hrMarker.flag == "LOW"
-        hrMarker.score == 50
+        hrMarker.score == null
     }
 
     // ===================== Helper methods =====================

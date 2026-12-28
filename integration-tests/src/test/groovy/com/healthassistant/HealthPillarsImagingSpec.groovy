@@ -38,9 +38,9 @@ class HealthPillarsImagingSpec extends BaseIntegrationSpec {
         gutSection == null || !gutSection.markers.any { it.markerCode == "GASTROSCOPY_OVERALL" }
     }
 
-    // ===================== Scenario 2: Gastroscopy OK (value=2) → NORMAL, score=100 =====================
+    // ===================== Scenario 2: Gastroscopy OK (value=2) → NORMAL, score=null =====================
 
-    def "should show GASTROSCOPY_OVERALL in GUT section with NORMAL flag and score 100 when value=2 (OK)"() {
+    def "should show GASTROSCOPY_OVERALL in GUT section with NORMAL flag and null score when value=2 (OK)"() {
         given: "Gastroscopy exam with GASTROSCOPY_OVERALL=2 (normal findings)"
         def examId = createImagingExam(DEVICE_ID, SECRET, "GASTROSCOPY", "Gastroskopia", LocalDate.now())
         addImagingOverallResult(DEVICE_ID, SECRET, examId, "GASTROSCOPY_OVERALL", "Wynik gastroskopii", "GASTROSCOPY", 2.0, "Prawidłowe")
@@ -59,17 +59,17 @@ class HealthPillarsImagingSpec extends BaseIntegrationSpec {
         def gutSection = sections.find { it.sectionCode == "GUT" }
         gutSection != null
 
-        and: "GASTROSCOPY_OVERALL marker has NORMAL flag and score 100"
+        and: "GASTROSCOPY_OVERALL marker has NORMAL flag and null score"
         def marker = gutSection.markers.find { it.markerCode == "GASTROSCOPY_OVERALL" }
         marker != null
         marker.flag == "NORMAL"
-        marker.score == 100
+        marker.score == null
         marker.valueText == "Prawidłowe"
     }
 
-    // ===================== Scenario 3: Gastroscopy WARNING (value=1) → WARNING, score=75 =====================
+    // ===================== Scenario 3: Gastroscopy WARNING (value=1) → WARNING, score=null =====================
 
-    def "should show GASTROSCOPY_OVERALL with WARNING flag and score 75 when value=1 (minor findings)"() {
+    def "should show GASTROSCOPY_OVERALL with WARNING flag and null score when value=1 (minor findings)"() {
         given: "Gastroscopy exam with GASTROSCOPY_OVERALL=1 (minor/watchful findings)"
         def examId = createImagingExam(DEVICE_ID, SECRET, "GASTROSCOPY", "Gastroskopia", LocalDate.now())
         addImagingOverallResult(DEVICE_ID, SECRET, examId, "GASTROSCOPY_OVERALL", "Wynik gastroskopii", "GASTROSCOPY", 1.0, "Wymaga obserwacji")
@@ -83,20 +83,20 @@ class HealthPillarsImagingSpec extends BaseIntegrationSpec {
         then: "response status is 200"
         response.statusCode() == 200
 
-        and: "GASTROSCOPY_OVERALL has WARNING flag and score 75"
+        and: "GASTROSCOPY_OVERALL has WARNING flag and null score"
         def sections = response.body().jsonPath().getList("sections")
         def gutSection = sections.find { it.sectionCode == "GUT" }
         gutSection != null
         def marker = gutSection.markers.find { it.markerCode == "GASTROSCOPY_OVERALL" }
         marker != null
         marker.flag == "WARNING"
-        marker.score == 75
+        marker.score == null
         marker.valueText == "Wymaga obserwacji"
     }
 
-    // ===================== Scenario 4: Gastroscopy NOT_OK (value=0) → LOW, score=50 =====================
+    // ===================== Scenario 4: Gastroscopy NOT_OK (value=0) → LOW, score=null =====================
 
-    def "should show GASTROSCOPY_OVERALL with LOW flag and score 50 when value=0 (pathological findings)"() {
+    def "should show GASTROSCOPY_OVERALL with LOW flag and null score when value=0 (pathological findings)"() {
         given: "Gastroscopy exam with GASTROSCOPY_OVERALL=0 (pathological/significant findings)"
         def examId = createImagingExam(DEVICE_ID, SECRET, "GASTROSCOPY", "Gastroskopia", LocalDate.now())
         addImagingOverallResult(DEVICE_ID, SECRET, examId, "GASTROSCOPY_OVERALL", "Wynik gastroskopii", "GASTROSCOPY", 0.0, "Nieprawidłowe")
@@ -110,20 +110,20 @@ class HealthPillarsImagingSpec extends BaseIntegrationSpec {
         then: "response status is 200"
         response.statusCode() == 200
 
-        and: "GASTROSCOPY_OVERALL has LOW flag and score 50"
+        and: "GASTROSCOPY_OVERALL has LOW flag and null score"
         def sections = response.body().jsonPath().getList("sections")
         def gutSection = sections.find { it.sectionCode == "GUT" }
         gutSection != null
         def marker = gutSection.markers.find { it.markerCode == "GASTROSCOPY_OVERALL" }
         marker != null
         marker.flag == "LOW"
-        marker.score == 50
+        marker.score == null
         marker.valueText == "Nieprawidłowe"
     }
 
-    // ===================== Scenario 5: Echo OK (value=2) → ECHO_OVERALL in HEART_HEALTH, NORMAL, score=100 =====================
+    // ===================== Scenario 5: Echo OK (value=2) → ECHO_OVERALL in HEART_HEALTH, NORMAL, score=null =====================
 
-    def "should show ECHO_OVERALL in HEART_HEALTH section of CIRCULATORY with NORMAL flag and score 100 when value=2"() {
+    def "should show ECHO_OVERALL in HEART_HEALTH section of CIRCULATORY with NORMAL flag and null score when value=2"() {
         given: "Echo exam with ECHO_OVERALL=2 (normal echocardiography)"
         def examId = createImagingExam(DEVICE_ID, SECRET, "ECHO", "Echo serca", LocalDate.now())
         addImagingOverallResult(DEVICE_ID, SECRET, examId, "ECHO_OVERALL", "Wynik echa serca", "ECHO", 2.0, "Prawidłowe")
@@ -142,16 +142,16 @@ class HealthPillarsImagingSpec extends BaseIntegrationSpec {
         def heartSection = sections.find { it.sectionCode == "HEART_HEALTH" }
         heartSection != null
 
-        and: "ECHO_OVERALL has NORMAL flag and score 100"
+        and: "ECHO_OVERALL has NORMAL flag and null score"
         def marker = heartSection.markers.find { it.markerCode == "ECHO_OVERALL" }
         marker != null
         marker.flag == "NORMAL"
-        marker.score == 100
+        marker.score == null
     }
 
     // ===================== Scenario 6: USG thyroid WARNING → USG_THYROID_OVERALL in THYROID section of METABOLISM =====================
 
-    def "should show USG_THYROID_OVERALL in THYROID section of METABOLISM with WARNING flag and score 75 when value=1"() {
+    def "should show USG_THYROID_OVERALL in THYROID section of METABOLISM with WARNING flag and null score when value=1"() {
         given: "Thyroid USG exam with USG_THYROID_OVERALL=1 (watchful findings)"
         def examId = createImagingExam(DEVICE_ID, SECRET, "THYROID_USG", "USG tarczycy", LocalDate.now())
         addImagingOverallResult(DEVICE_ID, SECRET, examId, "USG_THYROID_OVERALL", "Wynik USG tarczycy", "THYROID_USG", 1.0, "Wymaga obserwacji")
@@ -170,16 +170,16 @@ class HealthPillarsImagingSpec extends BaseIntegrationSpec {
         def thyroidSection = sections.find { it.sectionCode == "THYROID" }
         thyroidSection != null
 
-        and: "USG_THYROID_OVERALL has WARNING flag and score 75"
+        and: "USG_THYROID_OVERALL has WARNING flag and null score"
         def marker = thyroidSection.markers.find { it.markerCode == "USG_THYROID_OVERALL" }
         marker != null
         marker.flag == "WARNING"
-        marker.score == 75
+        marker.score == null
     }
 
     // ===================== Scenario 7: Chest X-Ray OK (value=2) → CHEST_XRAY_OVERALL in new CHEST_IMAGING section =====================
 
-    def "should show CHEST_XRAY_OVERALL in CHEST_IMAGING section of CIRCULATORY with NORMAL flag and score 100 when value=2"() {
+    def "should show CHEST_XRAY_OVERALL in CHEST_IMAGING section of CIRCULATORY with NORMAL flag and null score when value=2"() {
         given: "Chest X-Ray exam with CHEST_XRAY_OVERALL=2 (normal findings)"
         def examId = createImagingExam(DEVICE_ID, SECRET, "CHEST_XRAY", "RTG klatki piersiowej", LocalDate.now())
         addImagingOverallResult(DEVICE_ID, SECRET, examId, "CHEST_XRAY_OVERALL", "Wynik RTG klatki piersiowej", "CHEST_XRAY", 2.0, "Prawidłowe")
@@ -199,11 +199,11 @@ class HealthPillarsImagingSpec extends BaseIntegrationSpec {
         chestSection != null
         chestSection.sectionNamePl == "RTG klatki piersiowej"
 
-        and: "CHEST_XRAY_OVERALL has NORMAL flag and score 100"
+        and: "CHEST_XRAY_OVERALL has NORMAL flag and null score"
         def marker = chestSection.markers.find { it.markerCode == "CHEST_XRAY_OVERALL" }
         marker != null
         marker.flag == "NORMAL"
-        marker.score == 100
+        marker.score == null
     }
 
     // ===================== Helper methods =====================

@@ -74,9 +74,10 @@ class MedicalExamsController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required = false) @Size(max = 200) String q,
-            @RequestParam(required = false) Boolean abnormal) {
+            @RequestParam(required = false) Boolean abnormal,
+            @RequestParam(required = false) String source) {
         log.info("Listing examinations for device {}", SecurityUtils.maskDeviceId(deviceId));
-        var result = medicalExamsFacade.listExaminations(deviceId, specialty, examType, from, to, q, abnormal);
+        var result = medicalExamsFacade.listExaminations(deviceId, specialty, examType, from, to, q, abnormal, source);
         return ResponseEntity.ok(result);
     }
 

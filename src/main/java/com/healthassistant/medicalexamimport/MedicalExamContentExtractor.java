@@ -166,12 +166,12 @@ class MedicalExamContentExtractor {
 
                 ULTRASOUND (USG) EXTRACTION RULES (applies to ABDOMINAL_USG, THYROID_USG):
                 - Set reportText with the COMPLETE verbatim findings text, formatted as Markdown
-                - Set conclusions with a 2-3 sentence medical summary in Polish, formatted as Markdown
+                - Set conclusions ONLY if explicit conclusions/wnioski exist verbatim in the source document; otherwise null (NEVER generate or invent summaries)
                 - Leave results[] EMPTY — do NOT add any result entries for USG exams
 
                 ENDOSCOPY / OTHER IMAGING EXTRACTION RULES (applies to GASTROSCOPY, COLONOSCOPY, CHEST_XRAY, ECHO, HISTOPATHOLOGY):
                 - Set reportText with the COMPLETE verbatim findings text copied from the document (all organs, observations, measurements), formatted as Markdown
-                - Set conclusions with a 2-3 sentence medical summary of the key findings — write in Polish, formatted as Markdown
+                - Set conclusions ONLY if explicit conclusions/wnioski exist verbatim in the source document; otherwise null (NEVER generate or invent summaries)
                 - ALSO add exactly ONE status result to results[]:
                     - markerCode: use the exam-specific overall code (e.g. GASTROSCOPY_OVERALL for GASTROSCOPY, ECHO_OVERALL for ECHO,
                       CHEST_XRAY_OVERALL for CHEST_XRAY, COLONOSCOPY_OVERALL for COLONOSCOPY,
@@ -186,13 +186,13 @@ class MedicalExamContentExtractor {
 
                 OUTPUT FORMAT RULES (apply to ALL exam types):
                 - reportText: format as Markdown — use bullet points, bold for organ names or key findings, preserve document structure
-                - conclusions: always write in Polish, format as Markdown (2-3 sentences for imaging/endoscopy; brief summary paragraph for lab exams)
+                - conclusions: copy verbatim from the source document ONLY when present; otherwise null. NEVER write AI summaries or medical interpretations
 
                 IMPORTANT RULES:
                 1. Set isMedicalReport=false if document is NOT a medical exam result
                 2. For LAB exams (MORPHOLOGY, LIPID_PANEL, THYROID, etc.): extract ALL markers into results[], include reference ranges
-                3. For ABDOMINAL_USG and THYROID_USG: leave results[] EMPTY — use reportText + conclusions only
-                   For other IMAGING/ENDOSCOPY exams (GASTROSCOPY, COLONOSCOPY, CHEST_XRAY, ECHO, HISTOPATHOLOGY): add exactly ONE overall status result to results[] — use reportText + conclusions for full narrative
+                3. For ABDOMINAL_USG and THYROID_USG: leave results[] EMPTY — use reportText + verbatim conclusions only
+                   For other IMAGING/ENDOSCOPY exams (GASTROSCOPY, COLONOSCOPY, CHEST_XRAY, ECHO, HISTOPATHOLOGY): add exactly ONE overall status result to results[] — use reportText + verbatim conclusions for full narrative
                 4. For each lab result, always provide markerCode (use the codes above when possible)
                 5. Report confidence (0.0-1.0) based on document clarity
                 """;
@@ -271,7 +271,7 @@ class MedicalExamContentExtractor {
 
         return ExtractedExamData.valid(
                 date, performedAt, response.laboratory(), response.orderingDoctor(),
-                sections, confidence, ExamSource.AI_IMPORT.name());
+                sections, confidence, ExamSource.UI_AI_PARSE.name());
     }
 
     private List<ExtractedResultData> transformResults(List<AiMedicalExamExtractionResponse.AiExtractedResult> aiResults) {
