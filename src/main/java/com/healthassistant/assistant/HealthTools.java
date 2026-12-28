@@ -304,17 +304,18 @@ public class HealthTools {
 
     @Tool(name = "getMedicalExams",
           description = "Retrieves the user's medical examinations with optional filters. " +
-                        "Use this to list exams by specialty, type, date range, or to find abnormal results. " +
+                        "Use this to list exams by specialty, type, date range, source, or to find abnormal results. " +
                         "PARAMETERS: specialty (String, optional) - e.g. 'HEMATOLOGY', 'CARDIOLOGY'. " +
-                        "examType (String, optional) - exam type code, e.g. 'MORPHOLOGY', 'LIPIDOGRAM'. " +
+                        "examType (String, optional) - exam type code, e.g. 'MORPHOLOGY', 'LIPID_PANEL'. " +
                         "startDate and endDate (String, optional) - ISO-8601 format (YYYY-MM-DD). " +
                         "query (String, optional) - text search in exam title or laboratory. " +
-                        "abnormalOnly (String, optional) - 'true' to return only exams with abnormal results.")
+                        "abnormalOnly (String, optional) - 'true' to return only exams with abnormal results. " +
+                        "source (String, optional) - provenance filter: MCP_IMPORT, UI_AI_PARSE, MANUAL, DEVICE_SYNC, LAB_XML, UNKNOWN.")
     public Object getMedicalExams(String specialty, String examType, String startDate, String endDate,
-                                  String query, String abnormalOnly, ToolContext toolContext) {
+                                  String query, String abnormalOnly, String source, ToolContext toolContext) {
         var deviceId = getDeviceId(toolContext);
-        log.info("getMedicalExams called - deviceId: {}, specialty: {}, examType: {}",
-                maskDeviceId(deviceId), sanitizeForLog(specialty), sanitizeForLog(examType));
+        log.info("getMedicalExams called - deviceId: {}, specialty: {}, examType: {}, source: {}",
+                maskDeviceId(deviceId), sanitizeForLog(specialty), sanitizeForLog(examType), sanitizeForLog(source));
         var sample = aiMetrics.startTimer();
 
         var fromResult = parseOptionalDate(startDate);
@@ -334,12 +335,18 @@ public class HealthTools {
             var specialtyParam = specialty != null && !specialty.isBlank() ? specialty : null;
             var examTypeParam = examType != null && !examType.isBlank() ? examType : null;
             var queryParam = query != null && !query.isBlank() ? query : null;
+            var sourceParam = source != null && !source.isBlank() ? source : null;
             Boolean abnormal = abnormalOnly != null && !abnormalOnly.isBlank() ? "true".equalsIgnoreCase(abnormalOnly) : null;
 
-            var result = medicalExamsFacade.listExaminations(deviceId, specialtyParam, examTypeParam, from, to, queryParam, abnormal);
+            var result = medicalExamsFacade.listExaminations(
+                    deviceId, specialtyParam, examTypeParam, from, to, queryParam, abnormal, sourceParam);
             log.info("getMedicalExams returned {} exams", result.size());
             aiMetrics.recordToolCall("getMedicalExams", sample, "success");
             return result;
+        } catch (IllegalArgumentException e) {
+            log.warn("Validation error in getMedicalExams: {}", e.getMessage());
+            aiMetrics.recordToolCall("getMedicalExams", sample, "validation_error");
+            return new ToolError(e.getMessage());
         } catch (Exception e) {
             log.error("Error in getMedicalExams", e);
             aiMetrics.recordToolCall("getMedicalExams", sample, "error");
@@ -348,7 +355,8 @@ public class HealthTools {
     }
 
     @Tool(name = "getMedicalExamDetail",
-          description = "Retrieves full detail of a single medical examination, including all lab results. " +
+          description = "Retrieves full raw detail of a single medical examination, including all lab results and provenance. " +
+                        "Legacy AI-generated conclusions are redacted (conclusions=null, conclusionsSource='AI_GENERATED'). " +
                         "Use getMedicalExams first to find the exam ID. " +
                         "PARAMETER: examId (String, required) - UUID of the examination.")
     public Object getMedicalExamDetail(String examId, ToolContext toolContext) {
@@ -370,7 +378,7 @@ public class HealthTools {
         }
 
         try {
-            var result = medicalExamsFacade.getExamination(deviceId, parsedId);
+            var result = medicalExamsFacade.getExamination(deviceId, parsedId).withRedactedAiConclusions();
             log.info("getMedicalExamDetail returned exam: {}", result.id());
             aiMetrics.recordToolCall("getMedicalExamDetail", sample, "success");
             return result;
@@ -462,10 +470,9 @@ public class HealthTools {
     }
 
     @Tool(name = "getHealthPillars",
-          description = "Retrieves the user's health pillar dashboard overview. " +
-                        "Returns a summary of all health pillars (CIRCULATORY, DIGESTIVE, METABOLISM, BLOOD_IMMUNITY, VITAMINS_MINERALS) " +
-                        "with their current status, score, and key markers. " +
-                        "Use this for general health overview questions.")
+          description = "Retrieves the user's raw health pillar snapshots grouped by body system " +
+                        "(CIRCULATORY, DIGESTIVE, METABOLISM, BLOOD_IMMUNITY, VITAMINS_MINERALS), " +
+                        "returning latest marker facts with dates and flags (no numeric health scores or AI insights).")
     public Object getHealthPillars(ToolContext toolContext) {
         var deviceId = getDeviceId(toolContext);
         log.info("getHealthPillars called - deviceId: {}", maskDeviceId(deviceId));

@@ -63,9 +63,10 @@ class MedicalExamSectionInterpretationSpec extends BaseIntegrationSpec {
         return getClass().getResourceAsStream("/test.cda").bytes
     }
 
-    def "CDA import should populate conclusions per section via AI interpretation"() {
-        given: "a valid CDA file and AI mock returning interpretation text"
-        TestChatModelConfiguration.setResponse("Wyniki morfologii są w normie. Wszystkie parametry krwi obwodowej mieszczą się w granicach wartości referencyjnych.")
+    def "CDA import does not generate AI conclusions by default"() {
+        given: "a valid CDA file and AI mock that would return text if called"
+        TestChatModelConfiguration.setResponse("Wyniki morfologii są w normie.")
+        TestChatModelConfiguration.resetCallCount()
 
         when: "uploading the CDA file for analysis"
         def response = authenticatedPostRequest(DEVICE_ID, TEST_SECRET_BASE64, ANALYZE_ENDPOINT)
@@ -73,15 +74,12 @@ class MedicalExamSectionInterpretationSpec extends BaseIntegrationSpec {
                 .multiPart("files", "wyniki.cda", loadTestCda(), "application/xml")
                 .post(ANALYZE_ENDPOINT)
 
-        then: "draft is created successfully"
+        then: "draft is created without AI-generated conclusions and without AI calls"
         response.statusCode() == 200
         def sections = response.jsonPath().getList("sections")
         sections.size() == 3
-
-        and: "each section has conclusions filled in by the AI interpreter"
-        sections.every { section ->
-            section.conclusions != null && !section.conclusions.toString().isBlank()
-        }
+        sections.every { section -> section.conclusions == null }
+        TestChatModelConfiguration.getCallCount() == 0
     }
 
     def "AI import should produce conclusions per section via AI interpreter"() {
@@ -103,8 +101,7 @@ class MedicalExamSectionInterpretationSpec extends BaseIntegrationSpec {
     }
 
     def "conclusions from update request are preserved when draft sections are patched"() {
-        given: "a CDA draft with AI-generated conclusions"
-        TestChatModelConfiguration.setResponse("Interpretacja kliniczna sekcji.")
+        given: "a CDA draft without AI-generated conclusions"
         def analyzeResponse = authenticatedPostRequest(DEVICE_ID, TEST_SECRET_BASE64, ANALYZE_ENDPOINT)
                 .contentType(ContentType.MULTIPART)
                 .multiPart("files", "wyniki.cda", loadTestCda(), "application/xml")
@@ -113,7 +110,7 @@ class MedicalExamSectionInterpretationSpec extends BaseIntegrationSpec {
         def originalSections = analyzeResponse.jsonPath().getList("sections")
         def firstSection = originalSections[0]
 
-        when: "updating draft with corrected section title"
+        when: "updating draft with explicit source-document conclusions"
         def updatePath = "${IMPORT_BASE}/${draftId}"
         def updateBody = """{
             "sections": [
@@ -121,27 +118,26 @@ class MedicalExamSectionInterpretationSpec extends BaseIntegrationSpec {
                     "examTypeCode": "${firstSection.examTypeCode}",
                     "title": "Updated Title",
                     "reportText": ${firstSection.reportText == null ? 'null' : '"' + firstSection.reportText + '"'},
-                    "conclusions": ${firstSection.conclusions == null ? 'null' : '"' + firstSection.conclusions + '"'},
+                    "conclusions": "Wniosek przepisany z dokumentu źródłowego.",
                     "results": ${groovy.json.JsonOutput.toJson(firstSection.results)}
                 }
             ]
         }"""
+        def timestamp = generateTimestamp()
+        def nonce = generateNonce()
         def updateResponse = RestAssured.given()
                 .contentType(ContentType.JSON)
                 .header("X-Device-Id", DEVICE_ID)
-                .header("X-Timestamp", generateTimestamp())
-                .header("X-Nonce", generateNonce())
-                .header("X-Signature", generateHmacSignature("PATCH", updatePath, generateTimestamp(), generateNonce(), DEVICE_ID, updateBody, TEST_SECRET_BASE64))
+                .header("X-Timestamp", timestamp)
+                .header("X-Nonce", nonce)
+                .header("X-Signature", generateHmacSignature("PATCH", updatePath, timestamp, nonce, DEVICE_ID, updateBody, TEST_SECRET_BASE64))
                 .body(updateBody)
                 .patch(updatePath)
 
-        then: "update succeeds and aiInterpretation is preserved for updated section"
-        updateResponse.statusCode() in [200, 401]
-        if (updateResponse.statusCode() == 200) {
-            def updatedSections = updateResponse.jsonPath().getList("sections")
-            // First section should still have conclusions from the update request
-            updatedSections[0].conclusions != null
-        }
+        then: "update succeeds and conclusions from the update request are preserved"
+        updateResponse.statusCode() == 200
+        def updatedSections = updateResponse.jsonPath().getList("sections")
+        updatedSections[0].conclusions == "Wniosek przepisany z dokumentu źródłowego."
     }
 
     def "graceful degradation: AI error leaves conclusions null but CDA import still succeeds"() {

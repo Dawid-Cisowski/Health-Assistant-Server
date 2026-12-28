@@ -56,7 +56,7 @@ class HealthPillarsSpec extends BaseIntegrationSpec {
 
     // ===================== Scenario 2: Data only in BLOOD_IMMUNITY =====================
 
-    def "should compute score only for BLOOD_IMMUNITY when only HGB data exists"() {
+    def "should return raw BLOOD_IMMUNITY facts with null score when only HGB data exists"() {
         given: "a morphology exam with HGB (NORMAL value)"
         createExamWithResult(DEVICE_ID, SECRET, LocalDate.now(), "HGB", "Hemoglobina",
                 14.0, 12.0, 16.0)
@@ -70,21 +70,26 @@ class HealthPillarsSpec extends BaseIntegrationSpec {
         then: "response status is 200"
         response.statusCode() == 200
 
-        def pillars = response.body().jsonPath().getList("pillars")
+        def body = response.body().jsonPath()
+        body.get("overallAiInsight") == null
 
-        and: "BLOOD_IMMUNITY has a score"
+        def pillars = body.getList("pillars")
+
+        and: "BLOOD_IMMUNITY has latest data date, fresh status, and null score/aiInsight"
         def bloodImmunity = pillars.find { it.pillarCode == "BLOOD_IMMUNITY" }
-        bloodImmunity.score != null
-        bloodImmunity.score == 100
+        bloodImmunity.score == null
+        bloodImmunity.aiInsight == null
+        bloodImmunity.isOutdated == false
+        bloodImmunity.latestDataDate != null
 
-        and: "other pillars have null score"
+        and: "other pillars have null score and no latestDataDate"
         pillars.findAll { it.pillarCode != "BLOOD_IMMUNITY" }
-                .every { it.score == null }
+                .every { it.score == null && it.latestDataDate == null }
     }
 
-    // ===================== Scenario 3: NORMAL marker → score = 100 =====================
+    // ===================== Scenario 3: NORMAL marker → flag NORMAL, score = null =====================
 
-    def "should return section score 100 for NORMAL marker"() {
+    def "should return NORMAL flag and null score for NORMAL marker"() {
         given: "a lipid panel exam with LDL in normal range"
         createExamWithResult(DEVICE_ID, SECRET, LocalDate.now(), "LDL", "LDL",
                 100.0, 0.0, 130.0)
@@ -101,30 +106,29 @@ class HealthPillarsSpec extends BaseIntegrationSpec {
 
         def body = response.body().jsonPath()
         body.getString("pillarCode") == "CIRCULATORY"
+        body.get("score") == null
+        body.get("aiInsight") == null
 
-        and: "LIPID_PROFILE section has score 100"
+        and: "LIPID_PROFILE section has null score"
         def sections = body.getList("sections")
         def lipidSection = sections.find { it.sectionCode == "LIPID_PROFILE" }
         lipidSection != null
-        lipidSection.score == 100
+        lipidSection.score == null
 
-        and: "LDL marker is present with NORMAL flag and score 100"
+        and: "LDL marker is present with NORMAL flag and null score"
         def ldl = lipidSection.markers.find { it.markerCode == "LDL" }
         ldl != null
         ldl.flag == "NORMAL"
-        ldl.score == 100
+        ldl.score == null
 
         and: "heroMetric is LDL"
         body.getString("heroMetric.markerCode") == "LDL"
         body.getString("heroMetric.flag") == "NORMAL"
-
-        and: "aiInsight field exists"
-        body.getString("pillarCode") == "CIRCULATORY"
     }
 
-    // ===================== Scenario 4: HIGH/LOW markers → mixed avg =====================
+    // ===================== Scenario 4: HIGH/LOW markers → raw flags, null scores =====================
 
-    def "should return section score 50 for HIGH marker"() {
+    def "should return HIGH flag and null score for HIGH marker"() {
         given: "a lipid exam with LDL above range"
         createExamWithResult(DEVICE_ID, SECRET, LocalDate.now(), "LDL", "LDL",
                 200.0, 0.0, 130.0)
@@ -139,23 +143,23 @@ class HealthPillarsSpec extends BaseIntegrationSpec {
         then: "response status is 200"
         response.statusCode() == 200
 
-        and: "LIPID_PROFILE section score is 50"
+        and: "LIPID_PROFILE section score is null"
         def sections = response.body().jsonPath().getList("sections")
         def lipidSection = sections.find { it.sectionCode == "LIPID_PROFILE" }
-        lipidSection.score == 50
+        lipidSection.score == null
 
-        and: "LDL marker has flag HIGH and score 50"
+        and: "LDL marker has flag HIGH and null score"
         def ldl = lipidSection.markers.find { it.markerCode == "LDL" }
         ldl.flag == "HIGH"
-        ldl.score == 50
+        ldl.score == null
     }
 
-    def "should average scores for mixed NORMAL and HIGH markers in same section"() {
+    def "should return raw flags with null score for mixed NORMAL and HIGH markers in same section"() {
         given: "exams with LDL normal and CHOL high"
         createExamWithResult(DEVICE_ID, SECRET, LocalDate.now(), "LDL", "LDL",
-                100.0, 0.0, 130.0)   // NORMAL → 100
+                100.0, 0.0, 130.0)
         createExamWithResult(DEVICE_ID, SECRET, LocalDate.now(), "CHOL", "Cholesterol",
-                250.0, 0.0, 200.0)   // HIGH → 50
+                250.0, 0.0, 200.0)
 
         when: "I fetch CIRCULATORY detail"
         def path = "${PILLARS_PATH}/CIRCULATORY"
@@ -164,20 +168,20 @@ class HealthPillarsSpec extends BaseIntegrationSpec {
                 .then()
                 .extract()
 
-        then: "LIPID_PROFILE section score is 75 (average of 100 and 50)"
+        then: "LIPID_PROFILE section has null score and preserves both raw marker flags"
         def sections = response.body().jsonPath().getList("sections")
         def lipidSection = sections.find { it.sectionCode == "LIPID_PROFILE" }
-        lipidSection.score == 75
+        lipidSection.score == null
+        lipidSection.markers.find { it.markerCode == "LDL" }.flag == "NORMAL"
+        lipidSection.markers.find { it.markerCode == "CHOL" }.flag == "HIGH"
     }
 
-    // ===================== Scenario 5: UNKNOWN flag → excluded from average =====================
+    // ===================== Scenario 5: UNKNOWN flag preserved with null score =====================
 
-    def "should exclude UNKNOWN flag markers from score average"() {
+    def "should preserve UNKNOWN and NORMAL flags with null scores"() {
         given: "CREAT is NORMAL (has doc ref ranges) and URINE_COLOR has no ranges at all → UNKNOWN"
-        // CREAT: submitted with doc ref ranges → NORMAL
         createExamWithResult(DEVICE_ID, SECRET, LocalDate.now(), "CREAT", "Kreatynina",
-                0.9, 0.6, 1.2)       // NORMAL → 100
-        // URINE_COLOR: no doc ranges, no DB defaults → UNKNOWN (null score, excluded from avg)
+                0.9, 0.6, 1.2)
         createExamWithResultNoRange(DEVICE_ID, SECRET, LocalDate.now(), "URINE_COLOR", "Barwa moczu", 1.0)
 
         when: "I fetch DIGESTIVE detail"
@@ -190,11 +194,11 @@ class HealthPillarsSpec extends BaseIntegrationSpec {
         then: "response status is 200"
         response.statusCode() == 200
 
-        and: "KIDNEY_URINARY section score is 100 (UNKNOWN URINE_COLOR excluded, only CREAT counted)"
+        and: "KIDNEY_URINARY section score is null"
         def sections = response.body().jsonPath().getList("sections")
         def kidneySection = sections.find { it.sectionCode == "KIDNEY_URINARY" }
         kidneySection != null
-        kidneySection.score == 100
+        kidneySection.score == null
 
         and: "URINE_COLOR marker is present with UNKNOWN flag and null score"
         def urineColor = kidneySection.markers.find { it.markerCode == "URINE_COLOR" }
@@ -202,11 +206,11 @@ class HealthPillarsSpec extends BaseIntegrationSpec {
         urineColor.flag == "UNKNOWN"
         urineColor.score == null
 
-        and: "CREAT marker is present with NORMAL flag and score 100"
+        and: "CREAT marker is present with NORMAL flag and null score"
         def creat = kidneySection.markers.find { it.markerCode == "CREAT" }
         creat != null
         creat.flag == "NORMAL"
-        creat.score == 100
+        creat.score == null
     }
 
     // ===================== Scenario 6: Latest result wins =====================
@@ -214,11 +218,11 @@ class HealthPillarsSpec extends BaseIntegrationSpec {
     def "should use latest result when multiple exist for same marker"() {
         given: "an older exam with LOW HGB"
         createExamWithResult(DEVICE_ID, SECRET, LocalDate.now().minusDays(30), "HGB", "Hemoglobina",
-                9.0, 12.0, 16.0)  // LOW → 50
+                9.0, 12.0, 16.0)
 
         and: "a newer exam with NORMAL HGB"
         createExamWithResult(DEVICE_ID, SECRET, LocalDate.now(), "HGB", "Hemoglobina",
-                14.0, 12.0, 16.0)  // NORMAL → 100
+                14.0, 12.0, 16.0)
 
         when: "I fetch BLOOD_IMMUNITY detail"
         def path = "${PILLARS_PATH}/BLOOD_IMMUNITY"
@@ -227,12 +231,12 @@ class HealthPillarsSpec extends BaseIntegrationSpec {
                 .then()
                 .extract()
 
-        then: "HGB marker shows NORMAL (newest result wins)"
+        then: "HGB marker shows NORMAL (newest result wins) and null score"
         def sections = response.body().jsonPath().getList("sections")
         def cbc = sections.find { it.sectionCode == "CBC" }
         def hgb = cbc.markers.find { it.markerCode == "HGB" }
         hgb.flag == "NORMAL"
-        hgb.score == 100
+        hgb.score == null
     }
 
     // ===================== Scenario 7: isOutdated when data > TTL =====================
@@ -248,11 +252,12 @@ class HealthPillarsSpec extends BaseIntegrationSpec {
                 .then()
                 .extract()
 
-        then: "BLOOD_IMMUNITY is outdated"
+        then: "BLOOD_IMMUNITY is outdated with latestDataDate present and null score"
         def pillars = response.body().jsonPath().getList("pillars")
         def bloodImmunity = pillars.find { it.pillarCode == "BLOOD_IMMUNITY" }
         bloodImmunity.isOutdated == true
-        bloodImmunity.score != null  // score is still computed
+        bloodImmunity.latestDataDate != null
+        bloodImmunity.score == null
     }
 
     // ===================== Scenario 8: isOutdated=false when data is fresh =====================
@@ -361,12 +366,12 @@ class HealthPillarsSpec extends BaseIntegrationSpec {
                 .then()
                 .extract()
 
-        then: "HOMA_IR marker flag is HIGH"
+        then: "HOMA_IR marker flag is HIGH and score is null"
         def sections = response.body().jsonPath().getList("sections")
         def glucoseSection = sections.find { it.sectionCode == "GLUCOSE_METABOLISM" }
         def homaMarker = glucoseSection.markers.find { it.markerCode == "HOMA_IR" }
         homaMarker.flag == "HIGH"
-        homaMarker.score == 50
+        homaMarker.score == null
     }
 
     def "should mark HOMA-IR as NORMAL when value < 2.0"() {
@@ -381,12 +386,12 @@ class HealthPillarsSpec extends BaseIntegrationSpec {
                 .then()
                 .extract()
 
-        then: "HOMA_IR marker flag is NORMAL"
+        then: "HOMA_IR marker flag is NORMAL and score is null"
         def sections = response.body().jsonPath().getList("sections")
         def glucoseSection = sections.find { it.sectionCode == "GLUCOSE_METABOLISM" }
         def homaMarker = glucoseSection.markers.find { it.markerCode == "HOMA_IR" }
         homaMarker.flag == "NORMAL"
-        homaMarker.score == 100
+        homaMarker.score == null
     }
 
     def "should not inject HOMA-IR when only GLU is present"() {
@@ -444,20 +449,20 @@ class HealthPillarsSpec extends BaseIntegrationSpec {
         then: "response status is 200"
         response.statusCode() == 200
 
-        and: "KIDNEY_URINARY section is present with score"
+        and: "KIDNEY_URINARY section is present with null score"
         def sections = response.body().jsonPath().getList("sections")
         def kidneySection = sections.find { it.sectionCode == "KIDNEY_URINARY" }
         kidneySection != null
-        kidneySection.score == 100
+        kidneySection.score == null
 
         and: "URINE_PH marker is in KIDNEY_URINARY section"
         def urinePh = kidneySection.markers.find { it.markerCode == "URINE_PH" }
         urinePh != null
         urinePh.flag == "NORMAL"
 
-        and: "DIGESTIVE pillar has a score"
+        and: "DIGESTIVE pillar has null score"
         def body = response.body().jsonPath()
-        body.getInt("score") != null
+        body.get("score") == null
     }
 
     // ===================== Hero metric tests =====================

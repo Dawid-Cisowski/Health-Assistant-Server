@@ -51,6 +51,12 @@ class MarkerDefinition {
     @Column(name = "ref_range_high_default", precision = 12, scale = 4)
     private BigDecimal refRangeHighDefault;
 
+    @Column(name = "plausible_min", precision = 12, scale = 4)
+    private BigDecimal plausibleMin;
+
+    @Column(name = "plausible_max", precision = 12, scale = 4)
+    private BigDecimal plausibleMax;
+
     @Column(columnDefinition = "TEXT")
     private String description;
 

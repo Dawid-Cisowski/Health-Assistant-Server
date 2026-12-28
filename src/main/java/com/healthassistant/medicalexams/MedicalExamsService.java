@@ -58,26 +58,34 @@ class MedicalExamsService implements MedicalExamsFacade {
     @Transactional(readOnly = true)
     public List<ExaminationSummaryResponse> listExaminations(String deviceId, String specialty,
                                                               String examType, LocalDate from, LocalDate to,
-                                                              String q, Boolean abnormal) {
+                                                              String q, Boolean abnormal, String source) {
+        ExamSource parsedSource = null;
+        if (source != null && !source.isBlank()) {
+            parsedSource = ExamSource.parse(source)
+                    .orElseThrow(() -> new IllegalArgumentException("Unknown source: " + source));
+        }
+
         var searchActive = q != null && !q.isBlank();
         List<Examination> exams;
         if (searchActive) {
             var likePattern = buildLikePattern(q);
-            var effectiveFrom = from != null ? from : LocalDate.of(2000, 1, 1);
+            var effectiveFrom = from != null ? from : LocalDate.of(1900, 1, 1);
             var effectiveTo = to != null ? to : LocalDate.now();
             exams = examinationRepository.findAllByDeviceIdWithSearch(deviceId, effectiveFrom, effectiveTo, likePattern);
         } else {
             exams = (from != null || to != null)
                     ? examinationRepository.findAllByDeviceIdAndDateBetweenWithDetails(
                             deviceId,
-                            from != null ? from : LocalDate.of(2000, 1, 1),
+                            from != null ? from : LocalDate.of(1900, 1, 1),
                             to != null ? to : LocalDate.now())
                     : examinationRepository.findAllByDeviceIdWithDetails(deviceId);
         }
 
+        var sourceFilter = parsedSource;
         return exams.stream()
                 .filter(e -> specialty == null || (e.getSpecialties() != null && e.getSpecialties().contains(specialty)))
                 .filter(e -> examType == null || examType.equals(e.getExamType().getCode()))
+                .filter(e -> sourceFilter == null || sourceFilter == e.getSource())
                 .filter(e -> !Boolean.TRUE.equals(abnormal) || ExaminationStatus.ABNORMAL == e.getStatus())
                 .map(exam -> ExaminationResponseMapper.toSummaryResponse(exam, this::resolveAttachmentPublicUrl))
                 .toList();
@@ -95,7 +103,10 @@ class MedicalExamsService implements MedicalExamsFacade {
         var examType = examTypeRepository.findById(request.examTypeCode())
                 .orElseThrow(() -> new IllegalArgumentException("Unknown exam type: " + request.examTypeCode()));
 
-        var examSource = request.source() != null ? ExamSource.valueOf(request.source()) : ExamSource.MANUAL;
+        var examSource = (request.source() != null && !request.source().isBlank())
+                ? ExamSource.parse(request.source())
+                        .orElseThrow(() -> new IllegalArgumentException("Unknown exam source: " + request.source()))
+                : ExamSource.MANUAL;
         var exam = Examination.create(deviceId, examType, request.title(), request.date(),
                 request.performedAt(), request.resultsReceivedAt(), request.laboratory(),
                 request.orderingDoctor(), request.notes(), request.reportText(),
@@ -179,7 +190,9 @@ class MedicalExamsService implements MedicalExamsFacade {
     public MarkerTrendResponse getMarkerTrend(String deviceId, String markerCode, LocalDate from, LocalDate to) {
         var markerDef = markerDefinitionRepository.findByCode(markerCode).orElse(null);
 
-        var results = labResultRepository.findTrendData(deviceId, markerCode, from, to);
+        var effectiveFrom = from != null ? from : LocalDate.of(1900, 1, 1);
+        var effectiveTo = to != null ? to : LocalDate.now();
+        var results = labResultRepository.findTrendData(deviceId, markerCode, effectiveFrom, effectiveTo);
 
         var dataPoints = results.stream()
                 .map(r -> new MarkerDataPoint(
@@ -410,8 +423,9 @@ class MedicalExamsService implements MedicalExamsFacade {
     }
 
     private Double findConversionFactor(Map<String, Double> conversions, String sourceUnit) {
+        var normalized = MarkerUnitValidator.normalizeUnit(sourceUnit);
         return conversions.entrySet().stream()
-                .filter(entry -> entry.getKey().equalsIgnoreCase(sourceUnit))
+                .filter(entry -> MarkerUnitValidator.normalizeUnit(entry.getKey()).equals(normalized))
                 .map(Map.Entry::getValue)
                 .findFirst()
                 .orElse(null);

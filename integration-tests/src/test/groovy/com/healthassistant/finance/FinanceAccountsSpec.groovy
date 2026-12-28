@@ -5,7 +5,7 @@ import spock.lang.Title
 @Title("Finance: MCP registration and the account registry")
 class FinanceAccountsSpec extends BaseFinanceSpec {
 
-    static final HEALTH_TOOL_COUNT = 43
+    static final HEALTH_TOOL_COUNT = 44
     static final FINANCE_TOOL_COUNT = 19
 
     def "tools/list shows every health tool next to the finance tools"() {

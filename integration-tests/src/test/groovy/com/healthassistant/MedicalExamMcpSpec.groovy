@@ -69,17 +69,18 @@ class MedicalExamMcpSpec extends BaseIntegrationSpec {
         def tools = listTools()
         def names = tools.collect { it.name as String }
 
-        then: "all 5 new medical exam tools are registered"
+        then: "all 6 new medical exam tools are registered"
         names.containsAll([
                 "recordMedicalExam",
                 "requestMedicalExamAttachmentUpload",
                 "confirmMedicalExamAttachmentUpload",
                 "deleteMedicalExam",
-                "updateMedicalExam"
+                "updateMedicalExam",
+                "exportMedicalData"
         ])
 
-        and: "total tool count is 57 existing + 5 new = 62, with 19 finance tools unchanged"
-        names.size() == 62
+        and: "total tool count is 57 original + 6 medical exam MCP tools = 63, with 19 finance tools unchanged"
+        names.size() == 63
         names.count { it.startsWith("finance") } == 19
     }
 

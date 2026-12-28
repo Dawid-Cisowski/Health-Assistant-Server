@@ -54,7 +54,7 @@ class CdaExamExtractor {
                     collectionDate, performedAt, laboratory, sections.size());
 
             return ExtractedExamData.valid(collectionDate, performedAt, laboratory, null,
-                    sections, BigDecimal.ONE, ExamSource.CDA_IMPORT.name());
+                    sections, BigDecimal.ONE, ExamSource.LAB_XML.name());
         } catch (Exception e) {
             log.error("CDA parsing failed: {}", SecurityUtils.sanitizeForLog(e.getMessage()), e);
             return ExtractedExamData.invalid("CDA parsing failed", BigDecimal.ZERO);

@@ -125,7 +125,7 @@ class CdaImportSpec extends BaseIntegrationSpec {
         inr.valueText != null
     }
 
-    def "should confirm CDA draft and create examinations with CDA_IMPORT source"() {
+    def "should confirm CDA draft and create examinations with LAB_XML source"() {
         given: "a CDA file analyzed into a draft"
         def cdaBytes = loadTestCda()
         def analyzeResponse = authenticatedPostRequest(DEVICE_ID, TEST_SECRET_BASE64, ANALYZE_ENDPOINT)
@@ -139,11 +139,11 @@ class CdaImportSpec extends BaseIntegrationSpec {
         def confirmResponse = authenticatedPostRequest(DEVICE_ID, TEST_SECRET_BASE64, confirmPath)
                 .post(confirmPath)
 
-        then: "examinations are created with CDA_IMPORT source"
+        then: "examinations are created with LAB_XML source"
         confirmResponse.statusCode() == 201
         def exams = confirmResponse.jsonPath().getList(".")
         exams.size() == 3
-        exams.every { it.source == "CDA_IMPORT" }
+        exams.every { it.source == "LAB_XML" }
         exams.collect { it.examTypeCode }.containsAll(["MORPHOLOGY", "URINE", "COAGULATION"])
 
         and: "examinations are retrievable via GET"

@@ -48,6 +48,19 @@ class Examination {
     @Column(name = "external_id", length = 255)
     private String externalId;
 
+    @Column(name = "source_file_sha256", length = 64)
+    private String sourceFileSha256;
+
+    @Column(name = "imported_at")
+    private Instant importedAt;
+
+    @Column(name = "imported_by", length = 100)
+    private String importedBy;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "conclusions_source", length = 30)
+    private com.healthassistant.medicalexams.api.ConclusionsSource conclusionsSource;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "exam_type_code", nullable = false)
     private ExamTypeDefinition examType;
@@ -133,12 +146,17 @@ class Examination {
         exam.notes = notes;
         exam.reportText = reportText;
         exam.conclusions = conclusions;
+        exam.conclusionsSource = (conclusions != null && !conclusions.isBlank())
+                ? com.healthassistant.medicalexams.api.ConclusionsSource.SOURCE_DOCUMENT
+                : null;
         exam.recommendations = recommendations;
         exam.source = source != null ? source : ExamSource.MANUAL;
         exam.status = ExaminationStatus.COMPLETED;
         exam.displayType = examType.getDisplayType();
         exam.specialties = examType.getSpecialties() != null ? new ArrayList<>(examType.getSpecialties()) : new ArrayList<>();
         var now = Instant.now();
+        exam.importedAt = now;
+        exam.importedBy = "api";
         exam.createdAt = now;
         exam.updatedAt = now;
         return exam;
@@ -147,11 +165,13 @@ class Examination {
     static Examination createFromMcp(String deviceId, ExamTypeDefinition examType, String externalId,
                                      String title, LocalDate date, String laboratory, String orderingDoctor,
                                      List<String> specialties, String notes, String reportText,
-                                     String conclusions, ExamSource source, String displayType) {
+                                     String conclusions, ExamSource source, String displayType,
+                                     String sourceFileSha256, Instant importedAt, String importedBy) {
         var exam = new Examination();
         exam.id = UUID.randomUUID();
         exam.deviceId = deviceId;
         exam.externalId = externalId;
+        exam.sourceFileSha256 = sourceFileSha256;
         exam.examType = examType;
         exam.title = title;
         exam.date = date;
@@ -160,6 +180,9 @@ class Examination {
         exam.notes = notes;
         exam.reportText = reportText;
         exam.conclusions = conclusions;
+        exam.conclusionsSource = (conclusions != null && !conclusions.isBlank())
+                ? com.healthassistant.medicalexams.api.ConclusionsSource.SOURCE_DOCUMENT
+                : null;
         exam.source = source != null ? source : ExamSource.MCP_IMPORT;
         exam.status = ExaminationStatus.COMPLETED;
         exam.displayType = displayType != null ? displayType : examType.getDisplayType();
@@ -167,7 +190,9 @@ class Examination {
                 ? specialties
                 : examType.getSpecialties();
         exam.specialties = effectiveSpecialties != null ? new ArrayList<>(effectiveSpecialties) : new ArrayList<>();
-        var now = Instant.now();
+        var now = importedAt != null ? importedAt : Instant.now();
+        exam.importedAt = now;
+        exam.importedBy = (importedBy != null && !importedBy.isBlank()) ? importedBy : "mcp";
         exam.createdAt = now;
         exam.updatedAt = now;
         return exam;
@@ -183,11 +208,24 @@ class Examination {
         if (laboratory != null) this.laboratory = laboratory;
         if (orderingDoctor != null) this.orderingDoctor = orderingDoctor;
         if (notes != null) this.notes = notes;
-        if (summary != null) this.summary = summary;
+        if (summary != null) {
+            this.summary = summary;
+            this.conclusionsSource = com.healthassistant.medicalexams.api.ConclusionsSource.USER_EDITED;
+        }
         if (reportText != null) this.reportText = reportText;
-        if (conclusions != null) this.conclusions = conclusions;
+        if (conclusions != null) {
+            this.conclusions = conclusions;
+            this.conclusionsSource = com.healthassistant.medicalexams.api.ConclusionsSource.USER_EDITED;
+        }
         if (recommendations != null) this.recommendations = recommendations;
         this.updatedAt = Instant.now();
+    }
+
+    void setSourceFileSha256IfAbsent(String sha256) {
+        if (this.sourceFileSha256 == null && sha256 != null && !sha256.isBlank()) {
+            this.sourceFileSha256 = sha256;
+            this.updatedAt = Instant.now();
+        }
     }
 
     void recalculateStatus() {

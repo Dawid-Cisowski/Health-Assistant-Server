@@ -4,7 +4,7 @@ import spock.lang.Title
 
 import java.time.LocalDate
 
-@Title("Feature: Health Pillars AI Insight Caching")
+@Title("Feature: Health Pillars Raw Facts (No AI Insights or Scores)")
 class HealthPillarsAiSummarySpec extends BaseIntegrationSpec {
 
     private static final String DEVICE_ID = "test-hp-ai"
@@ -26,9 +26,7 @@ class HealthPillarsAiSummarySpec extends BaseIntegrationSpec {
         TestChatModelConfiguration.resetResponse()
     }
 
-    // ===================== Scenario 1: No AI call when no lab data =====================
-
-    def "should return AI insight from mock even when no lab data exists"() {
+    def "should not invoke AI and return null overallAiInsight and null scores when no lab data exists"() {
         when: "I fetch health pillars with no lab data"
         def response = authenticatedGetRequest(DEVICE_ID, SECRET, PILLARS_PATH)
                 .get(PILLARS_PATH)
@@ -38,18 +36,21 @@ class HealthPillarsAiSummarySpec extends BaseIntegrationSpec {
         then: "response status is 200"
         response.statusCode() == 200
 
-        and: "overallAiInsight is generated (AI is called with empty context and returns mocked response)"
-        response.body().jsonPath().getString("overallAiInsight") != null
+        and: "overallAiInsight and per-pillar insights and scores are null"
+        def body = response.body().jsonPath()
+        body.get("overallAiInsight") == null
+        def pillars = body.getList("pillars")
+        pillars.size() == 5
+        pillars.every { it.score == null && it.aiInsight == null }
+
+        and: "AI model was never called"
+        TestChatModelConfiguration.getCallCount() == 0
     }
 
-    // ===================== Scenario 2: AI insight generated on first request =====================
-
-    def "should generate AI insight on first request when lab data exists"() {
+    def "should not invoke AI when lab data exists in summary endpoint"() {
         given: "lab data exists for the device"
         createExamWithResult(DEVICE_ID, SECRET, LocalDate.now(), "HGB", "Hemoglobina", 14.0, 12.0, 16.0)
-
-        and: "AI is configured to return a specific response"
-        TestChatModelConfiguration.setResponse("Ogólny stan zdrowia jest dobry - generacja pierwsza")
+        TestChatModelConfiguration.setResponse("Should never be returned")
         TestChatModelConfiguration.resetCallCount()
 
         when: "I fetch health pillars"
@@ -58,191 +59,22 @@ class HealthPillarsAiSummarySpec extends BaseIntegrationSpec {
                 .then()
                 .extract()
 
-        then: "response status is 200"
+        then: "response status is 200 with raw facts and no AI text or scores"
         response.statusCode() == 200
+        def body = response.body().jsonPath()
+        body.get("overallAiInsight") == null
+        def pillars = body.getList("pillars")
+        pillars.every { it.score == null && it.aiInsight == null }
+        pillars.find { it.pillarCode == "BLOOD_IMMUNITY" }.latestDataDate != null
 
-        and: "overall AI insight is populated"
-        def insight = response.body().jsonPath().getString("overallAiInsight")
-        insight != null
-        insight == "Ogólny stan zdrowia jest dobry - generacja pierwsza"
-
-        and: "AI was called at least once"
-        TestChatModelConfiguration.getCallCount() >= 1
+        and: "AI model was never called"
+        TestChatModelConfiguration.getCallCount() == 0
     }
 
-    // ===================== Scenario 3: Cache is served on second request =====================
-
-    def "should return cached insight on second request without new AI call"() {
-        given: "lab data exists"
-        createExamWithResult(DEVICE_ID, SECRET, LocalDate.now(), "LDL", "LDL", 100.0, 0.0, 130.0)
-
-        and: "first request generates the insight"
-        TestChatModelConfiguration.setResponse("podsumowanie pierwsze - cache test")
-        TestChatModelConfiguration.resetCallCount()
-
-        def firstResponse = authenticatedGetRequest(DEVICE_ID, SECRET, PILLARS_PATH)
-                .get(PILLARS_PATH)
-                .then()
-                .extract()
-
-        def callCountAfterFirst = TestChatModelConfiguration.getCallCount()
-        def firstInsight = firstResponse.body().jsonPath().getString("overallAiInsight")
-
-        expect: "first call returned an insight"
-        firstInsight != null
-        callCountAfterFirst >= 1
-
-        when: "AI response changes but no new lab data is added"
-        TestChatModelConfiguration.setResponse("podsumowanie drugie - NIE POWINNO BYC WIDOCZNE")
-
-        def secondResponse = authenticatedGetRequest(DEVICE_ID, SECRET, PILLARS_PATH)
-                .get(PILLARS_PATH)
-                .then()
-                .extract()
-
-        then: "same cached insight is returned"
-        secondResponse.statusCode() == 200
-        secondResponse.body().jsonPath().getString("overallAiInsight") == firstInsight
-
-        and: "AI was not called again"
-        TestChatModelConfiguration.getCallCount() == callCountAfterFirst
-    }
-
-    // ===================== Scenario 4: Cache invalidated after addResults =====================
-
-    def "should regenerate insight after new lab results are added"() {
-        given: "exam with initial lab result"
-        def examId = createExaminationOnDate(DEVICE_ID, SECRET, LocalDate.now())
-        addSingleResult(DEVICE_ID, SECRET, examId, "HGB", "Hemoglobina", 14.0, 12.0, 16.0)
-
-        and: "first insight is generated"
-        TestChatModelConfiguration.setResponse("stare podsumowanie - przed nowym wynikiem")
-        TestChatModelConfiguration.resetCallCount()
-
-        def firstResponse = authenticatedGetRequest(DEVICE_ID, SECRET, PILLARS_PATH)
-                .get(PILLARS_PATH)
-                .then()
-                .extract()
-        def firstInsight = firstResponse.body().jsonPath().getString("overallAiInsight")
-        def callCountAfterFirst = TestChatModelConfiguration.getCallCount()
-
-        expect: "first insight is generated"
-        firstInsight != null
-
-        when: "new lab results are added"
-        addSingleResult(DEVICE_ID, SECRET, examId, "LDL", "LDL", 200.0, 0.0, 130.0)
-
-        and: "AI returns a different response"
-        TestChatModelConfiguration.setResponse("nowe podsumowanie - po dodaniu wyniku LDL")
-
-        and: "health pillars are fetched again"
-        def secondResponse = authenticatedGetRequest(DEVICE_ID, SECRET, PILLARS_PATH)
-                .get(PILLARS_PATH)
-                .then()
-                .extract()
-
-        then: "new insight is generated (cache was invalidated)"
-        secondResponse.statusCode() == 200
-        def secondInsight = secondResponse.body().jsonPath().getString("overallAiInsight")
-        secondInsight != null
-        secondInsight == "nowe podsumowanie - po dodaniu wyniku LDL"
-
-        and: "AI was called again"
-        TestChatModelConfiguration.getCallCount() > callCountAfterFirst
-    }
-
-    // ===================== Scenario 5: Cache invalidated after deleteResult =====================
-
-    def "should regenerate insight after lab result is deleted"() {
-        given: "exam with a lab result"
-        def examId = createExaminationOnDate(DEVICE_ID, SECRET, LocalDate.now())
-        addSingleResult(DEVICE_ID, SECRET, examId, "HGB", "Hemoglobina", 14.0, 12.0, 16.0)
-
-        and: "first insight is generated"
-        TestChatModelConfiguration.setResponse("podsumowanie z HGB")
-        TestChatModelConfiguration.resetCallCount()
-
-        authenticatedGetRequest(DEVICE_ID, SECRET, PILLARS_PATH)
-                .get(PILLARS_PATH)
-                .then()
-                .extract()
-
-        def callCountAfterFirst = TestChatModelConfiguration.getCallCount()
-
-        when: "the lab result is deleted"
-        def resultsResponse = authenticatedGetRequest(DEVICE_ID, SECRET, "${BASE_PATH}/${examId}")
-                .get("${BASE_PATH}/${examId}")
-                .then()
-                .extract()
-        def resultId = resultsResponse.body().jsonPath().getList("results").first().id
-
-        authenticatedDeleteRequest(DEVICE_ID, SECRET, "${BASE_PATH}/${examId}/results/${resultId}")
-                .delete("${BASE_PATH}/${examId}/results/${resultId}")
-                .then()
-                .statusCode(204)
-
-        and: "AI returns a different response"
-        TestChatModelConfiguration.setResponse("podsumowanie bez HGB - po usuniêciu")
-
-        and: "health pillars are fetched"
-        def response = authenticatedGetRequest(DEVICE_ID, SECRET, PILLARS_PATH)
-                .get(PILLARS_PATH)
-                .then()
-                .extract()
-
-        then: "new insight is generated"
-        response.statusCode() == 200
-        response.body().jsonPath().getString("overallAiInsight") == "podsumowanie bez HGB - po usuniêciu"
-        TestChatModelConfiguration.getCallCount() > callCountAfterFirst
-    }
-
-    // ===================== Scenario 6: Cache invalidated after deleteExamination =====================
-
-    def "should regenerate insight after examination is deleted"() {
-        given: "an examination with a lab result"
-        def examId = createExaminationOnDate(DEVICE_ID, SECRET, LocalDate.now())
-        addSingleResult(DEVICE_ID, SECRET, examId, "LDL", "LDL", 100.0, 0.0, 130.0)
-
-        and: "first insight is generated"
-        TestChatModelConfiguration.setResponse("podsumowanie z LDL")
-        TestChatModelConfiguration.resetCallCount()
-
-        authenticatedGetRequest(DEVICE_ID, SECRET, PILLARS_PATH)
-                .get(PILLARS_PATH)
-                .then()
-                .extract()
-
-        def callCountAfterFirst = TestChatModelConfiguration.getCallCount()
-
-        when: "the examination is deleted"
-        authenticatedDeleteRequest(DEVICE_ID, SECRET, "${BASE_PATH}/${examId}")
-                .delete("${BASE_PATH}/${examId}")
-                .then()
-                .statusCode(204)
-
-        and: "AI returns a different response"
-        TestChatModelConfiguration.setResponse("podsumowanie bez LDL - badanie usuniête")
-
-        and: "health pillars are fetched"
-        def response = authenticatedGetRequest(DEVICE_ID, SECRET, PILLARS_PATH)
-                .get(PILLARS_PATH)
-                .then()
-                .extract()
-
-        then: "new insight is generated"
-        response.statusCode() == 200
-        response.body().jsonPath().getString("overallAiInsight") == "podsumowanie bez LDL - badanie usuniête"
-        TestChatModelConfiguration.getCallCount() > callCountAfterFirst
-    }
-
-    // ===================== Scenario 7: Detail endpoint returns per-pillar aiInsight =====================
-
-    def "should return per-pillar aiInsight in detail endpoint"() {
+    def "should return raw marker facts without AI insight or score in detail endpoint"() {
         given: "lab data exists for CIRCULATORY"
-        createExamWithResult(DEVICE_ID, SECRET, LocalDate.now(), "LDL", "LDL", 100.0, 0.0, 130.0)
-
-        and: "AI is configured"
-        TestChatModelConfiguration.setResponse("Twój profil lipidowy jest prawidłowy")
+        createExamWithResult(DEVICE_ID, SECRET, LocalDate.now(), "LDL", "LDL", 161.0, 0.0, 130.0)
+        TestChatModelConfiguration.setResponse("Should never be returned")
         TestChatModelConfiguration.resetCallCount()
 
         when: "I fetch CIRCULATORY detail"
@@ -252,98 +84,45 @@ class HealthPillarsAiSummarySpec extends BaseIntegrationSpec {
                 .then()
                 .extract()
 
-        then: "response status is 200"
+        then: "response status is 200 with null score, null aiInsight, and raw LDL HIGH flag"
         response.statusCode() == 200
+        def body = response.body().jsonPath()
+        body.get("score") == null
+        body.get("aiInsight") == null
+        def lipidSection = body.getList("sections").find { it.sectionCode == "LIPID_PROFILE" }
+        lipidSection.score == null
+        def ldl = lipidSection.markers.find { it.markerCode == "LDL" }
+        ldl.flag == "HIGH"
+        ldl.score == null
+        (ldl.valueNumeric as BigDecimal) == 161.0
 
-        and: "aiInsight is populated"
-        def insight = response.body().jsonPath().getString("aiInsight")
-        insight != null
-        insight == "Twój profil lipidowy jest prawidłowy"
-
-        and: "AI was called at least once"
-        TestChatModelConfiguration.getCallCount() >= 1
+        and: "AI model was never called"
+        TestChatModelConfiguration.getCallCount() == 0
     }
 
-    // ===================== Scenario 8: Cross-device isolation =====================
-
-    def "should not serve insights from one device to another"() {
-        given: "lab data and a cached insight for device 1"
+    def "should continue returning 200 raw facts even if AI model throws"() {
+        given: "lab data exists and AI is configured to throw"
         createExamWithResult(DEVICE_ID, SECRET, LocalDate.now(), "HGB", "Hemoglobina", 14.0, 12.0, 16.0)
-        TestChatModelConfiguration.setResponse("podsumowanie dla urządzenia 1")
+        TestChatModelConfiguration.setThrowOnAllCalls()
         TestChatModelConfiguration.resetCallCount()
 
-        authenticatedGetRequest(DEVICE_ID, SECRET, PILLARS_PATH)
+        when: "I fetch health pillars summary and detail"
+        def summaryResponse = authenticatedGetRequest(DEVICE_ID, SECRET, PILLARS_PATH)
                 .get(PILLARS_PATH)
                 .then()
                 .extract()
-
-        and: "lab data for device 2"
-        createExamWithResult(DIFF_DEVICE_ID, SECRET, LocalDate.now(), "HGB", "Hemoglobina", 9.0, 12.0, 16.0)
-
-        when: "AI response changes and device 2 fetches"
-        TestChatModelConfiguration.setResponse("podsumowanie dla urządzenia 2")
-        def callCountBefore = TestChatModelConfiguration.getCallCount()
-
-        def response2 = authenticatedGetRequest(DIFF_DEVICE_ID, SECRET, PILLARS_PATH)
-                .get(PILLARS_PATH)
+        def detailPath = "${PILLARS_PATH}/BLOOD_IMMUNITY"
+        def detailResponse = authenticatedGetRequest(DEVICE_ID, SECRET, detailPath)
+                .get(detailPath)
                 .then()
                 .extract()
 
-        then: "device 2 gets its own insight (AI called again)"
-        response2.statusCode() == 200
-        def insight2 = response2.body().jsonPath().getString("overallAiInsight")
-        insight2 == "podsumowanie dla urządzenia 2"
-        TestChatModelConfiguration.getCallCount() > callCountBefore
-    }
-
-    // ===================== Scenario 9: AI failure → graceful degradation =====================
-
-    def "should return 200 with null insights when AI throws an exception"() {
-        given: "lab data exists"
-        createExamWithResult(DEVICE_ID, SECRET, LocalDate.now(), "HGB", "Hemoglobina", 14.0, 12.0, 16.0)
-
-        and: "AI is configured to throw"
-        TestChatModelConfiguration.setThrowOnAllCalls()
-
-        when: "I fetch health pillars"
-        def response = authenticatedGetRequest(DEVICE_ID, SECRET, PILLARS_PATH)
-                .get(PILLARS_PATH)
-                .then()
-                .extract()
-
-        then: "response is still 200"
-        response.statusCode() == 200
-
-        and: "overallAiInsight is null (graceful degradation)"
-        response.body().jsonPath().get("overallAiInsight") == null
-
-        and: "pillars are still returned"
-        def pillars = response.body().jsonPath().getList("pillars")
-        pillars.size() == 5
-    }
-
-    def "should return 200 with null aiInsight in detail when AI throws"() {
-        given: "lab data exists"
-        createExamWithResult(DEVICE_ID, SECRET, LocalDate.now(), "LDL", "LDL", 100.0, 0.0, 130.0)
-
-        and: "AI is configured to throw"
-        TestChatModelConfiguration.setThrowOnAllCalls()
-
-        when: "I fetch CIRCULATORY detail"
-        def path = "${PILLARS_PATH}/CIRCULATORY"
-        def response = authenticatedGetRequest(DEVICE_ID, SECRET, path)
-                .get(path)
-                .then()
-                .extract()
-
-        then: "response is still 200"
-        response.statusCode() == 200
-
-        and: "aiInsight is null (graceful degradation)"
-        response.body().jsonPath().get("aiInsight") == null
-
-        and: "pillar data is still returned"
-        response.body().jsonPath().getString("pillarCode") == "CIRCULATORY"
+        then: "both succeed with 200 and zero AI calls"
+        summaryResponse.statusCode() == 200
+        summaryResponse.body().jsonPath().get("overallAiInsight") == null
+        detailResponse.statusCode() == 200
+        detailResponse.body().jsonPath().get("aiInsight") == null
+        TestChatModelConfiguration.getCallCount() == 0
     }
 
     // ===================== Helper methods =====================
@@ -397,5 +176,4 @@ class HealthPillarsAiSummarySpec extends BaseIntegrationSpec {
                 .then()
                 .statusCode(201)
     }
-
 }

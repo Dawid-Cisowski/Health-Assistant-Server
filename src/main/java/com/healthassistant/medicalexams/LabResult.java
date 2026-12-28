@@ -166,6 +166,15 @@ class LabResult {
         }
     }
 
+    void normalizeCanonicalUnit(String canonicalUnit, String originalUnit) {
+        if (this.originalValueNumeric == null && this.valueNumeric != null) {
+            this.originalValueNumeric = this.valueNumeric;
+        }
+        this.originalUnit = originalUnit != null ? originalUnit : canonicalUnit;
+        this.unit = canonicalUnit;
+        this.updatedAt = Instant.now();
+    }
+
     void populateDefaultRanges(BigDecimal defaultLow, BigDecimal defaultHigh, BigDecimal defaultWarningHigh) {
         this.defaultRefRangeLow = defaultLow;
         this.defaultRefRangeHigh = defaultHigh;

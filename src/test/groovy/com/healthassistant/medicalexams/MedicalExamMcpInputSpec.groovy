@@ -176,6 +176,8 @@ class MedicalExamMcpInputSpec extends Specification {
 
         expect:
         MedicalExamMcpInput.requiredSha256(upperHash) == "a" * 64
+        MedicalExamMcpInput.optionalSha256("sourceFileSha256", null) == null
+        MedicalExamMcpInput.optionalSha256("sourceFileSha256", upperHash) == "a" * 64
 
         when:
         MedicalExamMcpInput.requiredSha256(invalidHash)
@@ -185,5 +187,47 @@ class MedicalExamMcpInputSpec extends Specification {
 
         where:
         invalidHash << ["", "abc123", "z" * 64, "a" * 63, "a" * 65]
+    }
+
+    def "parseSource supports all provenance values and legacy aliases"() {
+        expect:
+        MedicalExamMcpInput.parseSource(input) == expected
+
+        where:
+        input          || expected
+        null           || ExamSource.MCP_IMPORT
+        "MCP_IMPORT"   || ExamSource.MCP_IMPORT
+        "UI_AI_PARSE"  || ExamSource.UI_AI_PARSE
+        "AI_IMPORT"    || ExamSource.UI_AI_PARSE
+        "LAB_XML"      || ExamSource.LAB_XML
+        "CDA_IMPORT"   || ExamSource.LAB_XML
+        "MANUAL"       || ExamSource.MANUAL
+        "DEVICE_SYNC"  || ExamSource.DEVICE_SYNC
+        "UNKNOWN"      || ExamSource.UNKNOWN
+    }
+
+    def "export cursor and limit parsing validate boundaries cleanly"() {
+        given:
+        def id = UUID.randomUUID()
+        def encoded = "2026-10-16|${id}"
+
+        expect:
+        MedicalExamMcpInput.optionalExportLimit(null, 25, 100) == 25
+        MedicalExamMcpInput.optionalExportLimit(50, 25, 100) == 50
+        MedicalExamMcpInput.parseExportCursor(null) == null
+        MedicalExamMcpInput.parseExportCursor(encoded).date() == LocalDate.of(2026, 10, 16)
+        MedicalExamMcpInput.parseExportCursor(encoded).id() == id
+
+        when:
+        MedicalExamMcpInput.optionalExportLimit(101, 25, 100)
+
+        then:
+        thrown(MedicalExamValidationException)
+
+        when:
+        MedicalExamMcpInput.parseExportCursor("bad-cursor")
+
+        then:
+        thrown(MedicalExamValidationException)
     }
 }

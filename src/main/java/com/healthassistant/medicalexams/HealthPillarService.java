@@ -25,6 +25,10 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+/**
+ * Returns raw factual marker snapshots grouped by health pillar without 0-100 health scores or AI insights.
+ * Preserves DTO structure (with score, overallAiInsight, and aiInsight set to null) for UI backwards compatibility.
+ */
 @Service
 @RequiredArgsConstructor
 @Slf4j
@@ -37,7 +41,6 @@ class HealthPillarService {
 
     private final LabResultRepository labResultRepository;
     private final MarkerDefinitionRepository markerDefinitionRepository;
-    private final Optional<HealthPillarAiService> healthPillarAiService;
 
     @Transactional(readOnly = true)
     HealthPillarsDashboardResponse getHealthPillars(String deviceId) {
@@ -49,8 +52,7 @@ class HealthPillarService {
                 .map(pillar -> buildSummary(pillar, latestResults, markerNames))
                 .toList();
 
-        var overallInsight = safeGetOverallInsight(deviceId, summaries);
-        return new HealthPillarsDashboardResponse(overallInsight, summaries);
+        return new HealthPillarsDashboardResponse(null, summaries);
     }
 
     @Transactional(readOnly = true)
@@ -62,11 +64,7 @@ class HealthPillarService {
         var latestResults = fetchLatestResults(deviceId, pillarCodes);
         var markerNames = fetchMarkerNames(pillarCodes);
 
-        var detail = buildDetail(pillar, latestResults, markerNames);
-        var insight = safeGetPillarInsight(deviceId, pillarCode, detail);
-        return new HealthPillarDetailResponse(
-                detail.pillarCode(), detail.pillarNamePl(), detail.score(), detail.isOutdated(),
-                detail.latestDataDate(), detail.heroMetric(), detail.sections(), insight);
+        return buildDetail(pillar, latestResults, markerNames);
     }
 
     private Map<String, LabResult> fetchLatestResults(String deviceId, List<String> codes) {
@@ -85,7 +83,7 @@ class HealthPillarService {
                                                        Map<String, MarkerDefinition> names) {
         var data = buildPillarData(pillar, results, names);
         return new HealthPillarSummaryResponse(
-                pillar.code(), pillar.namePl(), data.score(), data.isOutdated(),
+                pillar.code(), pillar.namePl(), null, data.isOutdated(),
                 data.latestDataDate(), data.heroMetric(), null);
     }
 
@@ -94,7 +92,7 @@ class HealthPillarService {
                                                     Map<String, MarkerDefinition> names) {
         var data = buildPillarData(pillar, results, names);
         return new HealthPillarDetailResponse(
-                pillar.code(), pillar.namePl(), data.score(), data.isOutdated(),
+                pillar.code(), pillar.namePl(), null, data.isOutdated(),
                 data.latestDataDate(), data.heroMetric(), data.sections(), null);
     }
 
@@ -104,9 +102,8 @@ class HealthPillarService {
         var latestDate = latestDataDate(pillar, results);
         var outdated = isOutdated(latestDate, pillar.ttlMonths());
         var sections = buildSections(pillar, results, names);
-        var score = pillarScore(sections);
         var hero = buildHeroMetric(pillar.heroMarkerCode(), results, names);
-        return new PillarData(score, outdated, latestDate, hero, sections);
+        return new PillarData(outdated, latestDate, hero, sections);
     }
 
     private List<HealthPillarSectionResponse> buildSections(PillarDefinition pillar,
@@ -131,25 +128,20 @@ class HealthPillarService {
                 ? injectHomaIr(baseMarkers, results)
                 : baseMarkers;
 
-        var sectionScore = computeAvgScore(markers.stream()
-                .map(HealthPillarMarkerResult::score)
-                .toList());
-
-        return new HealthPillarSectionResponse(section.code(), section.namePl(), sectionScore, markers);
+        return new HealthPillarSectionResponse(section.code(), section.namePl(), null, markers);
     }
 
     private HealthPillarMarkerResult buildMarkerResult(String code, LabResult result,
                                                         Map<String, MarkerDefinition> names) {
         var def = names.get(code);
         var namePl = def != null ? def.getNamePl() : code;
-        var score = flagToScore(result.getFlag());
         var refLow = result.getRefRangeLow() != null ? result.getRefRangeLow()
                 : (def != null ? def.getRefRangeLowDefault() : null);
         var refHigh = result.getRefRangeHigh() != null ? result.getRefRangeHigh()
                 : (def != null ? def.getRefRangeHighDefault() : null);
         return new HealthPillarMarkerResult(
                 code, namePl, result.getValueNumeric(), result.getUnit(), result.getValueText(),
-                result.getFlag().name(), score, result.getDate(), refLow, refHigh);
+                result.getFlag().name(), null, result.getDate(), refLow, refHigh);
     }
 
     private List<HealthPillarMarkerResult> injectHomaIr(List<HealthPillarMarkerResult> existing,
@@ -169,14 +161,13 @@ class HealthPillarService {
         var homaIr = glu.getValueNumeric().multiply(insulin.getValueNumeric())
                 .divide(HOMA_IR_DIVISOR, 4, RoundingMode.HALF_UP);
         var homaFlag = homaIr.compareTo(HOMA_IR_THRESHOLD) >= 0 ? ResultFlag.HIGH : ResultFlag.NORMAL;
-        var score = flagToScore(homaFlag);
         var date = Stream.of(glu.getDate(), insulin.getDate())
                 .filter(Objects::nonNull)
                 .max(Comparator.naturalOrder())
                 .orElse(null);
 
         var homaMarker = new HealthPillarMarkerResult(
-                HOMA_IR_CODE, HOMA_IR_NAME_PL, homaIr, null, null, homaFlag.name(), score, date, null, HOMA_IR_THRESHOLD);
+                HOMA_IR_CODE, HOMA_IR_NAME_PL, homaIr, null, null, homaFlag.name(), null, date, null, HOMA_IR_THRESHOLD);
 
         var withHoma = new ArrayList<>(existing);
         withHoma.add(homaMarker);
@@ -210,61 +201,6 @@ class HealthPillarService {
         return latestDate.isBefore(LocalDate.now().minusMonths(ttlMonths));
     }
 
-    private Integer pillarScore(List<HealthPillarSectionResponse> sections) {
-        return computeAvgScore(sections.stream()
-                .map(HealthPillarSectionResponse::score)
-                .toList());
-    }
-
-    private Integer computeAvgScore(List<Integer> scores) {
-        var nonNull = scores.stream().filter(Objects::nonNull).toList();
-        if (nonNull.isEmpty()) return null;
-        var sum = nonNull.stream().mapToInt(Integer::intValue).sum();
-        return (int) Math.round((double) sum / nonNull.size());
-    }
-
-    private Integer flagToScore(ResultFlag flag) {
-        return switch (flag) {
-            case NORMAL -> 100;
-            case WARNING -> 75;
-            case HIGH, LOW, ABNORMAL -> 50;
-            default -> null;
-        };
-    }
-
-    private String safeGetOverallInsight(String deviceId, List<HealthPillarSummaryResponse> summaries) {
-        return healthPillarAiService.map(svc -> {
-            try {
-                return svc.getOrGenerateOverallInsight(deviceId, summaries);
-            } catch (Exception e) {
-                log.warn("Failed to generate overall AI insight for device {}, returning null", maskDeviceId(deviceId), e);
-                return null;
-            }
-        }).orElse(null);
-    }
-
-    private String safeGetPillarInsight(String deviceId, String pillarCode, HealthPillarDetailResponse detail) {
-        return healthPillarAiService.map(svc -> {
-            try {
-                return svc.getOrGeneratePillarInsight(deviceId, pillarCode, detail);
-            } catch (Exception e) {
-                log.warn("Failed to generate AI insight for pillar {} device {}, returning null",
-                        pillarCode, maskDeviceId(deviceId), e);
-                return null;
-            }
-        }).orElse(null);
-    }
-
-    private static String maskDeviceId(String deviceId) {
-        if (deviceId == null || deviceId.length() <= 8) return "***";
-        return deviceId.substring(0, 4) + "***" + deviceId.substring(deviceId.length() - 4);
-    }
-
-    private record PillarData(
-            Integer score,
-            boolean isOutdated,
-            LocalDate latestDataDate,
-            HealthPillarHeroMetric heroMetric,
-            List<HealthPillarSectionResponse> sections
-    ) {}
+    private record PillarData(boolean isOutdated, LocalDate latestDataDate,
+                              HealthPillarHeroMetric heroMetric, List<HealthPillarSectionResponse> sections) {}
 }

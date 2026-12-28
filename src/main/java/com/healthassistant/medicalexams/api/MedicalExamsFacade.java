@@ -24,8 +24,14 @@ import java.util.UUID;
 
 public interface MedicalExamsFacade {
 
+    default List<ExaminationSummaryResponse> listExaminations(String deviceId, String specialty, String examType,
+                                                              LocalDate from, LocalDate to, String q, Boolean abnormal) {
+        return listExaminations(deviceId, specialty, examType, from, to, q, abnormal, null);
+    }
+
     List<ExaminationSummaryResponse> listExaminations(String deviceId, String specialty, String examType,
-                                                      LocalDate from, LocalDate to, String q, Boolean abnormal);
+                                                      LocalDate from, LocalDate to, String q, Boolean abnormal,
+                                                      String source);
 
     ExaminationDetailResponse getExamination(String deviceId, UUID examId);
 
