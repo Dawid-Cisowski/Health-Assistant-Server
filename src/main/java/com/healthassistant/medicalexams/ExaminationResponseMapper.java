@@ -8,12 +8,21 @@ import com.healthassistant.medicalexams.api.dto.LinkedExaminationResponse;
 
 import java.util.Comparator;
 import java.util.List;
+import java.util.function.Function;
 
 class ExaminationResponseMapper {
 
     private ExaminationResponseMapper() {}
 
     static ExaminationSummaryResponse toSummaryResponse(Examination exam) {
+        return toSummaryResponse(exam, ExaminationAttachment::getPublicUrl);
+    }
+
+    static ExaminationSummaryResponse toSummaryResponse(Examination exam,
+                                                        Function<ExaminationAttachment, String> urlResolver) {
+        var primaryAttachment = exam.getAttachments().stream()
+                .filter(a -> a.isReady() && a.isPrimary())
+                .findFirst();
         return new ExaminationSummaryResponse(
                 exam.getId(),
                 exam.getExamType().getCode(),
@@ -25,19 +34,27 @@ class ExaminationResponseMapper {
                 exam.getLaboratory(),
                 exam.getResultCount(),
                 exam.getAbnormalCount(),
-                exam.hasPrimaryAttachment(),
-                exam.getPrimaryAttachmentUrl(),
+                primaryAttachment.isPresent(),
+                primaryAttachment.map(urlResolver).orElse(null),
                 exam.getCreatedAt());
     }
 
     static ExaminationDetailResponse toDetailResponse(Examination exam, List<LinkedExaminationResponse> linkedExaminations) {
+        return toDetailResponse(exam, linkedExaminations, ExaminationAttachment::getPublicUrl);
+    }
+
+    static ExaminationDetailResponse toDetailResponse(Examination exam,
+                                                      List<LinkedExaminationResponse> linkedExaminations,
+                                                      Function<ExaminationAttachment, String> urlResolver) {
         var results = exam.getResults().stream()
                 .sorted(Comparator.comparingInt(LabResult::getSortOrder))
                 .map(ExaminationResponseMapper::toLabResultResponse)
                 .toList();
 
         var attachments = exam.getAttachments().stream()
-                .map(ExaminationResponseMapper::toAttachmentResponse)
+                .filter(ExaminationAttachment::isReady)
+                .sorted(Comparator.comparing(ExaminationAttachment::getCreatedAt))
+                .map(attachment -> toAttachmentResponse(attachment, urlResolver.apply(attachment)))
                 .toList();
 
         return new ExaminationDetailResponse(
@@ -99,13 +116,17 @@ class ExaminationResponseMapper {
     }
 
     static ExaminationAttachmentResponse toAttachmentResponse(ExaminationAttachment attachment) {
+        return toAttachmentResponse(attachment, attachment.getPublicUrl());
+    }
+
+    static ExaminationAttachmentResponse toAttachmentResponse(ExaminationAttachment attachment, String publicUrl) {
         return new ExaminationAttachmentResponse(
                 attachment.getId(),
                 attachment.getFilename(),
                 attachment.getContentType(),
                 attachment.getFileSizeBytes(),
                 attachment.getStorageProvider(),
-                attachment.getPublicUrl(),
+                publicUrl,
                 attachment.getAttachmentType().name(),
                 attachment.isPrimary(),
                 attachment.getDescription(),

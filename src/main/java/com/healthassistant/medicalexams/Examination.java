@@ -45,6 +45,9 @@ class Examination {
     @Column(name = "device_id", nullable = false)
     private String deviceId;
 
+    @Column(name = "external_id", length = 255)
+    private String externalId;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "exam_type_code", nullable = false)
     private ExamTypeDefinition examType;
@@ -141,6 +144,35 @@ class Examination {
         return exam;
     }
 
+    static Examination createFromMcp(String deviceId, ExamTypeDefinition examType, String externalId,
+                                     String title, LocalDate date, String laboratory, String orderingDoctor,
+                                     List<String> specialties, String notes, String reportText,
+                                     String conclusions, ExamSource source, String displayType) {
+        var exam = new Examination();
+        exam.id = UUID.randomUUID();
+        exam.deviceId = deviceId;
+        exam.externalId = externalId;
+        exam.examType = examType;
+        exam.title = title;
+        exam.date = date;
+        exam.laboratory = laboratory;
+        exam.orderingDoctor = orderingDoctor;
+        exam.notes = notes;
+        exam.reportText = reportText;
+        exam.conclusions = conclusions;
+        exam.source = source != null ? source : ExamSource.MCP_IMPORT;
+        exam.status = ExaminationStatus.COMPLETED;
+        exam.displayType = displayType != null ? displayType : examType.getDisplayType();
+        var effectiveSpecialties = (specialties != null && !specialties.isEmpty())
+                ? specialties
+                : examType.getSpecialties();
+        exam.specialties = effectiveSpecialties != null ? new ArrayList<>(effectiveSpecialties) : new ArrayList<>();
+        var now = Instant.now();
+        exam.createdAt = now;
+        exam.updatedAt = now;
+        return exam;
+    }
+
     void updateDetails(String title, LocalDate date, Instant performedAt, Instant resultsReceivedAt,
                        String laboratory, String orderingDoctor, String notes, String summary,
                        String reportText, String conclusions, String recommendations) {
@@ -199,12 +231,12 @@ class Examination {
     }
 
     boolean hasPrimaryAttachment() {
-        return attachments.stream().anyMatch(ExaminationAttachment::isPrimary);
+        return attachments.stream().anyMatch(a -> a.isReady() && a.isPrimary());
     }
 
     String getPrimaryAttachmentUrl() {
         return attachments.stream()
-                .filter(ExaminationAttachment::isPrimary)
+                .filter(a -> a.isReady() && a.isPrimary())
                 .findFirst()
                 .map(ExaminationAttachment::getPublicUrl)
                 .orElse(null);

@@ -200,6 +200,13 @@ class LabResult {
         this.updatedAt = Instant.now();
     }
 
+    void overrideFlag(ResultFlag explicitFlag) {
+        if (explicitFlag != null) {
+            this.flag = explicitFlag;
+            this.updatedAt = Instant.now();
+        }
+    }
+
     private static ResultFlag calculateFlag(BigDecimal value, BigDecimal refLow, BigDecimal refHigh,
                                              BigDecimal defaultLow, BigDecimal defaultHigh,
                                              BigDecimal defaultWarningHigh) {

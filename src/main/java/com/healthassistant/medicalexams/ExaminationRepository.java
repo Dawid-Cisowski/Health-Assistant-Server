@@ -47,4 +47,8 @@ interface ExaminationRepository extends JpaRepository<Examination, UUID> {
     @Query("SELECT e FROM Examination e LEFT JOIN FETCH e.results LEFT JOIN FETCH e.attachments "
             + "WHERE e.deviceId = :deviceId AND e.id = :id")
     Optional<Examination> findByDeviceIdAndIdWithDetails(String deviceId, UUID id);
+
+    @Query("SELECT e FROM Examination e LEFT JOIN FETCH e.results LEFT JOIN FETCH e.attachments "
+            + "WHERE e.deviceId = :deviceId AND e.externalId = :externalId")
+    Optional<Examination> findByDeviceIdAndExternalIdWithDetails(String deviceId, String externalId);
 }
