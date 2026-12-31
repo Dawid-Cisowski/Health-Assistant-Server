@@ -79,9 +79,9 @@ class MedicalExamMcpSpec extends BaseIntegrationSpec {
                 "exportMedicalData"
         ])
 
-        and: "total tool count is 57 original + 6 medical exam MCP tools = 63, with 19 finance tools unchanged"
-        names.size() == 63
-        names.count { it.startsWith("finance") } == 19
+        and: "total tool count is 65 (44 health + 21 finance tools)"
+        names.size() == 65
+        names.count { it.startsWith("finance") } == 21
     }
 
     def "read-only API key cannot call new medical exam write tool: #toolName"() {

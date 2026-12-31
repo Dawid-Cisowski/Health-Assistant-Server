@@ -16,7 +16,7 @@ class FinanceTransactionsSpec extends BaseFinanceSpec {
         def result = tool("financeImportTransactions", [transactions: [SPEC_RECORD]])
 
         then:
-        result == [received: 1, imported: 1, skippedDuplicates: 0, failed: 0, errors: []]
+        result == [received: 1, imported: 1, skippedDuplicates: 0, skippedContentDuplicates: 0, failed: 0, errors: []]
         with(tool("financeGetTransactions").transactions[0]) {
             date == "2026-12-01"
             amount == 35.94

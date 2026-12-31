@@ -16,6 +16,16 @@ final class FinanceText {
     private static final Pattern CONTROL_CHARACTERS = Pattern.compile("\\p{Cntrl}+");
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
     private static final Pattern DIACRITICS = Pattern.compile("\\p{M}+");
+    private static final Pattern REDACTED_MARKER =
+            Pattern.compile("\\[numer usuni[ęe]ty\\]", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    private static final Pattern LABELED_TRANSACTION_DATE = Pattern.compile(
+            "(?i)(?:data\\s+(?:transakcji|operacji|ksi[ęe]gowania)\\s*:?\\s*)"
+                    + "(?:(?:19|20)\\d{2}[-./](?:0[1-9]|1[0-2])[-./](?:0[1-9]|[12]\\d|3[01])"
+                    + "|(?:0[1-9]|[12]\\d|3[01])[-./](?:0[1-9]|1[0-2])[-./](?:19|20)\\d{2})(?!\\d)");
+    private static final Pattern ISO_DATE =
+            Pattern.compile("(?<!\\d)(?:19|20)\\d{2}[-./](?:0[1-9]|1[0-2])[-./](?:0[1-9]|[12]\\d|3[01])(?!\\d)");
+    private static final Pattern DMY_DATE =
+            Pattern.compile("(?<!\\d)(?:0[1-9]|[12]\\d|3[01])[-./](?:0[1-9]|1[0-2])[-./](?:19|20)\\d{2}(?!\\d)");
 
     private FinanceText() {
     }
@@ -35,5 +45,23 @@ final class FinanceText {
         var decomposed = Normalizer.normalize(text, Normalizer.Form.NFD);
         var ascii = DIACRITICS.matcher(decomposed).replaceAll("").replace('ł', 'l').replace('Ł', 'L');
         return WHITESPACE.matcher(ascii).replaceAll(" ").strip().toUpperCase(Locale.ROOT);
+    }
+
+    /**
+     * Canonical description form shared by import deduplication and duplicate reporting:
+     * upper case, collapsed whitespace, trimmed, without bank/card numbers, redaction markers, or embedded dates.
+     */
+    static String normalizeForDeduplication(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        var singleLine = CONTROL_CHARACTERS.matcher(raw).replaceAll(" ");
+        var withoutRedacted = REDACTED_MARKER.matcher(singleLine).replaceAll(" ");
+        var withoutAccounts = BANK_ACCOUNT_NUMBER.matcher(withoutRedacted).replaceAll(" ");
+        var withoutCards = CARD_NUMBER.matcher(withoutAccounts).replaceAll(" ");
+        var withoutLabeledDates = LABELED_TRANSACTION_DATE.matcher(withoutCards).replaceAll(" ");
+        var withoutIsoDates = ISO_DATE.matcher(withoutLabeledDates).replaceAll(" ");
+        var withoutDates = DMY_DATE.matcher(withoutIsoDates).replaceAll(" ");
+        return normalize(withoutDates);
     }
 }

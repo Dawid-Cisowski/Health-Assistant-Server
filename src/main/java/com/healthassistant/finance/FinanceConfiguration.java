@@ -54,6 +54,8 @@ class FinanceConfiguration {
                     PositionService.Positions.class,
                     PositionService.PortfolioAllocation.class,
                     FinanceTransactionService.ImportResult.class,
+                    FinanceTransactionService.DeleteResult.class,
+                    FinanceTransactionService.DuplicateReport.class,
                     FinanceTransactionService.RecordResult.class,
                     FinanceTransactionService.TransactionList.class,
                     NetWorthService.SnapshotResult.class,

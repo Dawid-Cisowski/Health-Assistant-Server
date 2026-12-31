@@ -13,7 +13,8 @@ import java.util.stream.Stream;
  */
 final class McpReadOnlyPolicy {
 
-    private static final Set<String> READ_TOOL_PREFIXES = Set.of("get", "search", "export", "financeGet", "financeList");
+    private static final Set<String> READ_TOOL_PREFIXES =
+            Set.of("get", "search", "export", "financeGet", "financeList", "financeFind");
 
     private McpReadOnlyPolicy() {
     }
