@@ -11,9 +11,16 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -24,9 +31,11 @@ import java.util.stream.IntStream;
 class FinanceTransactionService {
 
     static final int MAX_IMPORT_SIZE = 500;
+    static final int MAX_DELETE_SIZE = 500;
 
     private static final int DEFAULT_LIMIT = 100;
     private static final int MAX_LIMIT = 500;
+    private static final int MAX_REASON_LENGTH = 500;
 
     private final FinanceTransactionRepository transactions;
     private final FinanceAccountRepository accounts;
@@ -49,11 +58,79 @@ class FinanceTransactionService {
                 .toList();
         var valid = parsed.stream().map(ParsedItem::transaction).filter(Objects::nonNull).toList();
         var errors = parsed.stream().map(ParsedItem::error).filter(Objects::nonNull).toList();
-        var imported = writer.insertNew(valid);
-        var result = new ImportResult(inputs.size(), imported, valid.size() - imported, errors.size(), errors);
-        log.info("Finance import: received={}, imported={}, skippedDuplicates={}, failed={}",
-                result.received(), result.imported(), result.skippedDuplicates(), result.failed());
+        var plan = planImport(valid);
+        var imported = writer.insertNew(plan.toInsert());
+        var skippedDuplicates = valid.size() - imported;
+        var result = new ImportResult(
+                inputs.size(),
+                imported,
+                skippedDuplicates,
+                plan.skippedContentDuplicates(),
+                errors.size(),
+                errors);
+        log.info("Finance import: received={}, imported={}, skippedDuplicates={}, skippedContentDuplicates={}, failed={}",
+                result.received(), result.imported(), result.skippedDuplicates(),
+                result.skippedContentDuplicates(), result.failed());
         return result;
+    }
+
+    @Transactional
+    DeleteResult deleteTransactions(List<Long> transactionIds, String reason) {
+        if (transactionIds == null || transactionIds.isEmpty()) {
+            throw new FinanceValidationException("transactionIds is required and cannot be empty");
+        }
+        if (transactionIds.size() > MAX_DELETE_SIZE) {
+            throw new FinanceValidationException("Too many transactionIds: " + transactionIds.size()
+                    + ", send at most " + MAX_DELETE_SIZE + " per call. Nothing was deleted");
+        }
+        if (transactionIds.stream().anyMatch(id -> id == null || id <= 0)) {
+            throw new FinanceValidationException("Every transactionId must be a positive integer");
+        }
+        var cleanReason = FinanceInput.text("reason", reason, MAX_REASON_LENGTH);
+        var uniqueIds = transactionIds.stream().distinct().toList();
+        var existingIds = transactions.findExistingIds(uniqueIds);
+        var toDelete = uniqueIds.stream().filter(existingIds::contains).toList();
+        var notFound = uniqueIds.stream().filter(id -> !existingIds.contains(id)).toList();
+        var deleted = toDelete.isEmpty() ? 0 : transactions.deleteAllByIdIn(toDelete);
+        log.info("Finance transactions deleted: deleted={}, notFound={}, deletedIds={}, reason={}",
+                deleted, notFound.size(), toDelete, cleanReason);
+        return new DeleteResult(deleted, notFound);
+    }
+
+    @Transactional(readOnly = true)
+    DuplicateReport findDuplicates(String rawMonth, Long accountId) {
+        var month = FinanceInput.month("month", rawMonth);
+        if (accountId != null && !accounts.existsById(accountId)) {
+            throw FinanceAccountService.unknownAccount(accountId);
+        }
+        var from = month.atDay(1);
+        var to = month.atEndOfMonth();
+        var stored = accountId == null
+                ? transactions.findByDateBetween(from, to)
+                : transactions.findByAccountIdAndDateBetween(accountId, from, to);
+
+        var grouped = stored.stream().collect(Collectors.groupingBy(
+                TransactionContentKey::of,
+                LinkedHashMap::new,
+                Collectors.toList()));
+
+        var itemOrder = Comparator.comparing(FinanceTransaction::getCreatedAt,
+                        Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(FinanceTransaction::getId);
+
+        var groups = grouped.entrySet().stream()
+                .filter(entry -> entry.getValue().size() > 1)
+                .map(entry -> toDuplicateGroup(entry.getKey(), entry.getValue(), itemOrder))
+                .sorted(Comparator.comparing(DuplicateGroup::date)
+                        .thenComparing(DuplicateGroup::accountId, Comparator.nullsFirst(Comparator.naturalOrder()))
+                        .thenComparing(DuplicateGroup::amount, Comparator.reverseOrder())
+                        .thenComparing(DuplicateGroup::normalizedDescription))
+                .toList();
+
+        var suggestedDeleteCount = groups.stream().mapToInt(group -> group.suggestedDeleteIds().size()).sum();
+        log.info("Finance duplicate report: month={}, accountId={}, groups={}, suggestedDeletes={}",
+                month, accountId, groups.size(), suggestedDeleteCount);
+        return new DuplicateReport(month.toString(), accountId, groups.size(), suggestedDeleteCount, groups);
     }
 
     @Transactional
@@ -100,6 +177,78 @@ class FinanceTransactionService {
                 page.getContent().stream().map(TransactionView::of).toList());
     }
 
+    private ImportPlan planImport(List<NewTransaction> valid) {
+        if (valid.isEmpty()) {
+            return new ImportPlan(List.of(), 0);
+        }
+        var uniqueByKey = deduplicateByIdempotencyKey(valid);
+        var existingKeys = transactions.findExistingIdempotencyKeys(
+                uniqueByKey.stream().map(NewTransaction::idempotencyKey).toList());
+
+        var hasNewByKey = uniqueByKey.stream().anyMatch(item -> !existingKeys.contains(item.idempotencyKey()));
+        if (!hasNewByKey) {
+            return new ImportPlan(List.of(), 0);
+        }
+
+        var dates = uniqueByKey.stream().map(NewTransaction::date).collect(Collectors.toSet());
+        var existingContentCounts = transactions.findByDateIn(dates).stream()
+                .collect(Collectors.groupingBy(TransactionContentKey::of, Collectors.counting()));
+
+        var groupedBatch = uniqueByKey.stream().collect(Collectors.groupingBy(
+                TransactionContentKey::of,
+                LinkedHashMap::new,
+                Collectors.toList()));
+
+        var toInsert = new ArrayList<NewTransaction>();
+        var skippedContentDuplicates = 0;
+
+        for (var entry : groupedBatch.entrySet()) {
+            var batchItems = entry.getValue();
+            var newByKey = batchItems.stream()
+                    .filter(item -> !existingKeys.contains(item.idempotencyKey()))
+                    .toList();
+            if (newByKey.isEmpty()) {
+                continue;
+            }
+            var dbCount = existingContentCounts.getOrDefault(entry.getKey(), 0L);
+            var surplus = Math.max(0L, (long) batchItems.size() - dbCount);
+            var toAdd = (int) Math.min(newByKey.size(), surplus);
+            toInsert.addAll(newByKey.subList(0, toAdd));
+            skippedContentDuplicates += newByKey.size() - toAdd;
+        }
+        return new ImportPlan(List.copyOf(toInsert), skippedContentDuplicates);
+    }
+
+    private static List<NewTransaction> deduplicateByIdempotencyKey(List<NewTransaction> valid) {
+        var seenKeys = new HashSet<String>();
+        var result = new ArrayList<NewTransaction>(valid.size());
+        for (var item : valid) {
+            if (seenKeys.add(item.idempotencyKey())) {
+                result.add(item);
+            }
+        }
+        return result;
+    }
+
+    private static DuplicateGroup toDuplicateGroup(TransactionContentKey key,
+                                                   List<FinanceTransaction> items,
+                                                   Comparator<FinanceTransaction> itemOrder) {
+        var sorted = items.stream().sorted(itemOrder).toList();
+        var keepId = sorted.getFirst().getId();
+        var deleteIds = sorted.subList(1, sorted.size()).stream().map(FinanceTransaction::getId).toList();
+        var views = sorted.stream().map(DuplicateTransaction::of).toList();
+        return new DuplicateGroup(
+                key.accountId(),
+                key.date(),
+                key.amount(),
+                key.kind(),
+                key.normalizedDescription(),
+                sorted.size(),
+                keepId,
+                deleteIds,
+                views);
+    }
+
     private TransactionParser parser() {
         return new TransactionParser(
                 LocalDate.now(financeClock),
@@ -131,10 +280,40 @@ class FinanceTransactionService {
     private record ParsedItem(NewTransaction transaction, ImportError error) {
     }
 
+    private record ImportPlan(List<NewTransaction> toInsert, int skippedContentDuplicates) {
+    }
+
     record ImportError(int index, String idempotencyKey, String error) {
     }
 
-    record ImportResult(int received, int imported, int skippedDuplicates, int failed, List<ImportError> errors) {
+    record ImportResult(int received, int imported, int skippedDuplicates, int skippedContentDuplicates,
+                        int failed, List<ImportError> errors) {
+    }
+
+    record DeleteResult(int deleted, List<Long> notFound) {
+    }
+
+    record DuplicateTransaction(Long id, String description, TransactionCategory category,
+                                TransactionSource source, String idempotencyKey, Instant createdAt) {
+
+        static DuplicateTransaction of(FinanceTransaction transaction) {
+            return new DuplicateTransaction(
+                    transaction.getId(),
+                    transaction.getDescription(),
+                    transaction.getCategory(),
+                    transaction.getSource(),
+                    transaction.getIdempotencyKey(),
+                    transaction.getCreatedAt());
+        }
+    }
+
+    record DuplicateGroup(Long accountId, LocalDate date, BigDecimal amount, TransactionKind kind,
+                          String normalizedDescription, int count, Long suggestedKeepId,
+                          List<Long> suggestedDeleteIds, List<DuplicateTransaction> transactions) {
+    }
+
+    record DuplicateReport(String month, Long accountId, int duplicateGroupCount, int suggestedDeleteCount,
+                           List<DuplicateGroup> groups) {
     }
 
     record RecordResult(boolean created, TransactionView transaction) {

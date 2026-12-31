@@ -14,8 +14,8 @@ import java.util.List;
 import java.util.function.Supplier;
 
 /**
- * MCP surface of the finance module. Tools whose names start with financeGet or financeList never modify data:
- * the read-only API key relies on that.
+ * MCP surface of the finance module. Tools whose names start with financeGet, financeList or financeFind never modify
+ * data: the read-only API key relies on that.
  */
 @Component
 @RequiredArgsConstructor
@@ -80,7 +80,10 @@ class FinanceTools {
 
     @Tool(name = "financeImportTransactions",
           description = "Imports up to 500 bank transactions per call; split larger exports into several calls. "
-                  + "Safe to repeat: a transaction whose idempotencyKey is already stored is skipped. "
+                  + "Safe to repeat: a transaction whose idempotencyKey is already stored is skipped, and content "
+                  + "duplicates matching (accountId, date, amount, kind, normalized description) are also skipped "
+                  + "(reported in skippedContentDuplicates) while preserving legitimate repeated payments within a "
+                  + "single import when only fewer copies exist in storage. "
                   + "An invalid item is reported in errors (with its index) and does not stop the others. "
                   + "Items without a category or with OTHER are categorized by the categorization rules. "
                   + "Record transfers between own accounts as TRANSFER: they count neither as expenses nor income. "
@@ -121,6 +124,26 @@ class FinanceTools {
             @ToolParam(required = false, description = "1-500, default 100") Integer limit) {
         return run("financeGetTransactions",
                 () -> transactionService.find(from, to, category, accountId, kind, limit));
+    }
+
+    @Tool(name = "financeFindDuplicateTransactions",
+          description = "Finds groups of duplicate transactions in a month by (accountId, date, amount, kind, "
+                  + "normalized description) without modifying any data. Returns only groups with more than one "
+                  + "transaction, with suggestedKeepId (oldest) and suggestedDeleteIds (rest).")
+    Object findDuplicateTransactions(
+            @ToolParam(description = "Month to inspect (YYYY-MM)") String month,
+            @ToolParam(required = false, description = "Optional account id from financeListAccounts")
+            Long accountId) {
+        return run("financeFindDuplicateTransactions", () -> transactionService.findDuplicates(month, accountId));
+    }
+
+    @Tool(name = "financeDeleteTransactions",
+          description = "Permanently deletes up to 500 transactions by id, e.g. to roll back duplicate imports. "
+                  + "Does not touch balance snapshots or investment positions. Missing ids are reported in notFound.")
+    Object deleteTransactions(
+            @ToolParam(description = "Transaction ids to delete, at most 500") List<Long> transactionIds,
+            @ToolParam(description = "Required audit reason for deletion (without account numbers)") String reason) {
+        return run("financeDeleteTransactions", () -> transactionService.deleteTransactions(transactionIds, reason));
     }
 
     // ==================== BALANCES AND NET WORTH ====================

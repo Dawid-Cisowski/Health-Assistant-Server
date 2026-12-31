@@ -6,7 +6,7 @@ import spock.lang.Title
 class FinanceAccountsSpec extends BaseFinanceSpec {
 
     static final HEALTH_TOOL_COUNT = 44
-    static final FINANCE_TOOL_COUNT = 19
+    static final FINANCE_TOOL_COUNT = 21
 
     def "tools/list shows every health tool next to the finance tools"() {
         when:
@@ -18,6 +18,7 @@ class FinanceAccountsSpec extends BaseFinanceSpec {
         names.count { it.startsWith("finance") } == FINANCE_TOOL_COUNT
         names.containsAll(["financeRegisterAccount", "financeListAccounts", "financeUpdateAccount",
                            "financeImportTransactions", "financeRecordExpense", "financeGetTransactions",
+                           "financeFindDuplicateTransactions", "financeDeleteTransactions",
                            "financeRecordPositions", "financeGetPositions", "financeGetPortfolioAllocation"])
     }
 
